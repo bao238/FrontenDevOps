@@ -258,9 +258,12 @@ export default function App() {
   const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
 
-  // Hàm làm mới danh sách đơn hàng từ máy chủ MongoDB và đồng bộ thời gian thực
-  const refreshOrders = useCallback(async () => {
-    setIsLoadingOrders(true);
+  // Hàm làm mới danh sách đơn hàng từ máy chủ MongoDB và đồng bộ thời gian thực (hỗ trợ cập nhật ngầm không chớp màn hình)
+  const refreshOrders = useCallback(async (isSilent = false) => {
+    // Chỉ bật trạng thái loading skeleton nếu không phải cập nhật ngầm
+    if (!isSilent) {
+      setIsLoadingOrders(true);
+    }
     try {
       const res = await api.getOrders({ page: 1, limit: 20 });
       if (res && res.source === "mongodb" && Array.isArray(res.data)) {
@@ -281,8 +284,10 @@ export default function App() {
     } catch {
       // ignore
     } finally {
-      // Đảm bảo luôn tắt trạng thái loading skeleton sau khi tải xong dữ liệu đơn hàng
-      setIsLoadingOrders(false);
+      // Đảm bảo chỉ tắt loading nếu trước đó đã bật
+      if (!isSilent) {
+        setIsLoadingOrders(false);
+      }
     }
   }, []);
 
@@ -480,7 +485,7 @@ export default function App() {
       if (window.location.pathname !== "/orders") {
         window.history.pushState({}, "", "/orders");
       }
-      refreshOrders();
+      refreshOrders(orders.length > 0);
     } else if (tab === "profile") {
       if (window.location.pathname !== "/profile") {
         window.history.pushState({}, "", "/profile");
@@ -893,7 +898,7 @@ export default function App() {
               // ignore
             }
           } else {
-            refreshOrders();
+            refreshOrders(true);
           }
         }
       };
@@ -916,21 +921,21 @@ export default function App() {
     };
     window.addEventListener("storage", handleStorageChange);
 
-    // Tự động làm mới dữ liệu khi người dùng chuyển qua lại các tab trình duyệt
+    // Tự động làm mới dữ liệu ngầm khi người dùng chuyển qua lại các tab trình duyệt
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === "visible") {
-        refreshOrders();
+        refreshOrders(true);
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("focus", handleVisibilityOrFocus);
 
-    // Tự động đồng bộ đơn hàng liên tục 4s/lần khi đang mở trang
+    // Tự động đồng bộ đơn hàng liên tục 3s/lần ngầm khi đang mở trang
     const syncOrdersInterval = setInterval(() => {
       if (document.visibilityState === "visible") {
-        refreshOrders();
+        refreshOrders(true);
       }
-    }, 4000);
+    }, 3000);
 
     return () => {
       channel?.close();
@@ -2475,7 +2480,7 @@ export default function App() {
       } catch {}
 
       showToast(`Đã chuyển đơn #${targetOrder.id} sang phương thức Thu tiền khi nhận (COD)!`);
-      refreshOrders();
+      refreshOrders(orders.length > 0);
     } else if (newMethod === "banking") {
       setCurrentOrderId(targetOrder.id);
       setPaymentOrderTotal(targetOrder.totalAmount);
@@ -5772,7 +5777,7 @@ export default function App() {
 
             switchTab("orders");
             showToast("Xác nhận chuyển khoản thành công! Đơn hàng đã được đánh dấu ĐÃ THANH TOÁN.");
-            refreshOrders();
+            refreshOrders(orders.length > 0);
           }}
         />
 
@@ -5829,7 +5834,7 @@ export default function App() {
                 methodUsed === "vnpay" ? "VNPAY-QR" : "Ví MoMo"
               } thành công! Đơn hàng đã được đánh dấu ĐÃ THANH TOÁN.`
             );
-            refreshOrders();
+            refreshOrders(orders.length > 0);
           }}
         />
 

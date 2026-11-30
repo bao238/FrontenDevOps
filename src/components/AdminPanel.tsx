@@ -758,8 +758,8 @@ export default function AdminPanel({
     } catch {}
   };
 
-  // Tải danh sách đánh giá từ MongoDB hỗ trợ Server-Side Pagination & In-Memory Caching
-  const fetchReviews = async (page = adminReviewPage, limit = adminReviewsPerPage, forceRefresh = false) => {
+  // Tải danh sách đánh giá từ MongoDB hỗ trợ Server-Side Pagination & In-Memory Caching (hỗ trợ cập nhật ngầm không giật nút làm mới)
+  const fetchReviews = async (page = adminReviewPage, limit = adminReviewsPerPage, forceRefresh = false, isSilent = false) => {
     const cacheKey = `${page}-${limit}-${reviewRatingFilter}-${selectedProductReviewFilter}-${debouncedReviewSearchQuery}`;
     if (!forceRefresh && reviewPageCacheRef.current.has(cacheKey)) {
       const cached = reviewPageCacheRef.current.get(cacheKey)!;
@@ -774,7 +774,7 @@ export default function AdminPanel({
       return;
     }
 
-    setIsLoadingReviews(true);
+    if (!isSilent) setIsLoadingReviews(true);
     try {
       const res = await api.getAllReviews({
         page,
@@ -806,7 +806,7 @@ export default function AdminPanel({
     } catch (err) {
       console.error("Lỗi khi tải đánh giá từ MongoDB:", err);
     } finally {
-      setIsLoadingReviews(false);
+      if (!isSilent) setIsLoadingReviews(false);
     }
   };
 
@@ -1542,7 +1542,7 @@ export default function AdminPanel({
         fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
       } else if (adminTab === "reviews") {
         reviewPageCacheRef.current.clear();
-        fetchReviews(adminReviewPage, adminReviewsPerPage, true);
+        fetchReviews(adminReviewPage, adminReviewsPerPage, true, true);
       } else if (adminTab === "users") {
         userPageCacheRef.current.clear();
         fetchServerUsers(adminUserPage, adminUsersPerPage, true);

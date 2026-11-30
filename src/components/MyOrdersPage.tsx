@@ -766,7 +766,7 @@ export default function MyOrdersPage({
       </div>
 
       {/* DANH SÁCH CÁC THẺ ĐƠN HÀNG */}
-      {isLoading ? (
+      {isLoading && orders.length === 0 ? (
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
             <div key={i} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4 animate-pulse">

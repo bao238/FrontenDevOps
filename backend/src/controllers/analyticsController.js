@@ -106,24 +106,36 @@ exports.getAnalyticsSummary = async (req, res, next) => {
         { $sort: { revenue: -1 } },
         { $limit: 5 }
       ]),
-      // 6. Xu hướng doanh thu theo ngày từ dữ liệu đơn hàng
-      Order.aggregate([
-        { $match: { status: { $ne: 'Đã hủy' } } },
-        {
-          $group: {
-            _id: {
-              $ifNull: [
-                '$date',
-                { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }
+      // 6. Xu hướng doanh thu 7 ngày gần nhất từ dữ liệu đơn hàng (không lấy nhầm mốc ngày cũ)
+      (() => {
+        const dStart = new Date();
+        dStart.setDate(dStart.getDate() - 6);
+        const startIso = dStart.toISOString().slice(0, 10);
+        return Order.aggregate([
+          {
+            $match: {
+              status: { $ne: 'Đã hủy' },
+              $or: [
+                { date: { $gte: startIso } },
+                { createdAt: { $gte: new Date(startIso) } }
               ]
-            },
-            revenue: { $sum: '$totalAmount' }
-          }
-        },
-        { $match: { _id: { $ne: null } } },
-        { $sort: { _id: -1 } },
-        { $limit: 7 }
-      ])
+            }
+          },
+          {
+            $group: {
+              _id: {
+                $ifNull: [
+                  '$date',
+                  { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }
+                ]
+              },
+              revenue: { $sum: '$totalAmount' }
+            }
+          },
+          { $match: { _id: { $ne: null } } },
+          { $sort: { _id: 1 } }
+        ]);
+      })()
     ]);
 
     const totalRevenue = revenueAgg[0]?.total || 0;
@@ -164,11 +176,19 @@ exports.getAnalyticsSummary = async (req, res, next) => {
       revenue: c.revenue
     }));
 
-    // Chuẩn hóa Xu hướng doanh thu 7 ngày
-    const revenueTrend = (trendAgg || []).reverse().map(t => ({
-      date: t._id,
-      revenue: t.revenue
-    }));
+    // Chuẩn hóa Xu hướng doanh thu 7 ngày gần nhất tính đến hôm nay
+    const trendMap = new Map((trendAgg || []).map(t => [t._id, t.revenue]));
+    const revenueTrend = [];
+    const now = new Date();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      revenueTrend.push({
+        date: iso,
+        revenue: trendMap.get(iso) || 0
+      });
+    }
 
     return res.json({
       success: true,

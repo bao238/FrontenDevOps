@@ -369,7 +369,7 @@ export default function CartPage({
 
                 <div className="flex items-center space-x-2 text-xs text-emerald-600 font-medium">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Miễn phí vận chuyển toàn quốc cho đơn từ 250.000₫</span>
+                  <span>Miễn phí vận chuyển toàn quốc khi áp mã FREESHIP</span>
                 </div>
               </div>
             </div>

@@ -559,7 +559,7 @@ export default function NotificationsTab() {
               <tr className="border-b border-slate-200 bg-slate-50/75 text-xs font-bold text-slate-500 uppercase tracking-wider">
                 <th className="py-3 px-4 w-[130px]">Loại</th>
                 <th className="py-3 px-4 min-w-[280px]">Tiêu đề &amp; Nội dung</th>
-                <th className="py-3 px-4 w-[160px]">Đối tượng nhận</th>
+                <th className="py-3 px-4 w-[170px]">Đối tượng nhận</th>
                 <th className="py-3 px-4 w-[130px]">Liên kết</th>
                 <th className="py-3 px-4 w-[140px]">Thời gian tạo</th>
                 <th className="py-3 px-4 w-[90px] text-center">Thao tác</th>
@@ -647,9 +647,12 @@ export default function NotificationsTab() {
                             Toàn sàn (Tất cả)
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200">
-                            <User className="w-3.5 h-3.5 text-slate-500" />
-                            {item.userId}
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 max-w-[155px] truncate"
+                            title={item.userId || undefined}
+                          >
+                            <User className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            <span className="truncate">{item.userId}</span>
                           </span>
                         )}
                       </td>

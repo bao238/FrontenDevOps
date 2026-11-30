@@ -30,6 +30,9 @@ import {
   CornerDownRight
 } from "lucide-react";
 
+// Ảnh bìa sách dự phòng khi liên kết ảnh bên ngoài bị lỗi hoặc 404
+const DEFAULT_BOOK_COVER = "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=600&q=80";
+
 interface ProductDetailPageProps {
   product: Product;
   allProducts: Product[];
@@ -285,6 +288,9 @@ export default function ProductDetailPage({
             <img
               src={product.imageUrl}
               alt={product.name}
+              onError={(e) => {
+                (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+              }}
               className="w-full h-full object-cover transition-colors duration-200"
             />
             {/* Hiệu ứng gáy sách chiều sâu 3D */}
@@ -1110,6 +1116,9 @@ export default function ProductDetailPage({
                   <img
                     src={rel.imageUrl}
                     alt={rel.name}
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                    }}
                     className="w-full h-full object-cover transition-colors duration-200"
                   />
                   {/* Hiệu ứng gáy sách 3D */}

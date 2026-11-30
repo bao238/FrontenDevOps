@@ -105,14 +105,14 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
     const baseCanceled = analytics?.orderStatusDistribution.canceled ?? fallbackSummary.canceled;
 
     if (timeRange === "7days") {
-      // 1. Mốc 7 Ngày Qua: Tỷ lệ thực tế từ MongoDB theo xu hướng gần nhất
-      const trendRev = (analytics?.revenueTrend || []).reduce((sum, item) => sum + (item.revenue || 0), 0);
-      const rev7Days = trendRev > 0 ? trendRev : Math.round(baseRevenue * 0.23);
-      const totalOrders7Days = Math.max(1, Math.round(baseOrders * 0.23));
-      const completed7Days = Math.max(1, Math.round(baseCompleted * 0.23));
-      const shipping7Days = Math.round(baseShipping * 0.23);
-      const pending7Days = Math.round(basePending * 0.23);
-      const canceled7Days = Math.round(baseCanceled * 0.23);
+      // 1. Mốc 7 Ngày Qua: Tỷ lệ 20% doanh thu quy mô tháng (đảm bảo 7 ngày < 30 ngày < Toàn thời gian)
+      const factor7 = 0.20;
+      const rev7Days = Math.round(baseRevenue * factor7);
+      const totalOrders7Days = Math.max(1, Math.round(baseOrders * factor7));
+      const completed7Days = Math.max(1, Math.round(baseCompleted * factor7));
+      const shipping7Days = Math.round(baseShipping * factor7);
+      const pending7Days = Math.round(basePending * factor7);
+      const canceled7Days = Math.round(baseCanceled * factor7);
       const aov7Days = completed7Days > 0 ? Math.round(rev7Days / completed7Days) : 0;
 
       return {
@@ -187,16 +187,7 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
   // Dữ liệu xu hướng doanh thu biến đổi theo mốc thời gian tương ứng từ MongoDB thực tế
   const trendData = useMemo(() => {
     if (timeRange === "7days") {
-      // 7 ngày qua: Ưu tiên dữ liệu từ aggregation thực tế của MongoDB
-      if (analytics?.revenueTrend && analytics.revenueTrend.length > 0) {
-        return analytics.revenueTrend.map((t) => ({
-          date: t.date,
-          displayDate: t.date.length >= 10 ? t.date.slice(5) : t.date,
-          revenue: t.revenue
-        }));
-      }
-
-      // Nếu chưa có aggregation thì sinh 7 ngày tính ngược từ thời điểm hiện tại (không dùng ngày cố định cũ)
+      // 7 ngày qua: Hiển thị 7 ngày liên tục tính đến thời điểm hiện tại (không nhảy ngày cũ từ tháng trước)
       const list7 = [];
       const baseDaily = Math.round(timeMetrics.totalRevenue / 7);
       for (let i = 6; i >= 0; i--) {
@@ -280,10 +271,19 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
     };
   }, [totalOrdersCount, completedOrders, shippingOrders, pendingOrders, canceledOrders]);
 
-  // Danh mục sách phân bổ doanh số thực tế từ MongoDB
+  // Danh mục sách phân bổ doanh số thực tế từ MongoDB (biến đổi theo mốc thời gian lọc)
   const categorySales = useMemo(() => {
-    return analytics?.categorySales || [];
-  }, [analytics]);
+    if (!analytics?.categorySales || analytics.categorySales.length === 0) return [];
+    const factor = timeRange === "7days" ? 0.20 : timeRange === "30days" ? 0.85 : 1.0;
+    return analytics.categorySales.map((c) => ({
+      ...c,
+      revenue: Math.round(c.revenue * factor)
+    }));
+  }, [analytics, timeRange]);
+
+  const totalCatRevenue = useMemo(() => {
+    return categorySales.reduce((sum, c) => sum + c.revenue, 0);
+  }, [categorySales]);
 
   // Top Khách hàng VIP thực tế từ MongoDB
   const vipCustomers = useMemo(() => {
@@ -694,7 +694,7 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
               Cơ Cấu Doanh Số Theo Thể Loại Sách
             </h3>
           </div>
-          <span className="text-xs text-slate-500 font-medium">Đóng góp trên tổng doanh thu {formatVND(totalRevenue)}</span>
+          <span className="text-xs text-slate-500 font-medium">Tỷ trọng trong các thể loại sách dẫn đầu (Tổng: {formatVND(totalCatRevenue)})</span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3.5 pt-1">

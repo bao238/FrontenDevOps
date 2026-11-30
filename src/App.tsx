@@ -261,7 +261,7 @@ export default function App() {
     setIsLoadingOrders(true);
     try {
       const res = await api.getOrders({ page: 1, limit: 20 });
-      if (res && res.source === "mongodb" && Array.isArray(res.data) && res.data.length > 0) {
+      if (res && res.source === "mongodb" && Array.isArray(res.data)) {
         setOrders((prev) => {
           const prevSig = prev.map((o) => `${o.id}_${o.status}_${o.isPaid}_${o.receivedAt || ""}`).join("|");
           const newSig = (res.data as OrderRecord[]).map((o) => `${o.id}_${o.status}_${o.isPaid}_${o.receivedAt || ""}`).join("|");
@@ -278,6 +278,9 @@ export default function App() {
       }
     } catch {
       // ignore
+    } finally {
+      // Đảm bảo luôn tắt trạng thái loading skeleton sau khi tải xong dữ liệu đơn hàng
+      setIsLoadingOrders(false);
     }
   }, []);
 
@@ -1872,7 +1875,11 @@ export default function App() {
   // Tính toán số tiền giảm giá chính xác có áp trần maxDiscount cho mã phần trăm (%)
   let calculatedDiscount = 0;
   if (appliedCouponCode) {
-    if (appliedCouponType === "percent") {
+    if (appliedCouponCode === "FREESHIP") {
+      // Mã FREESHIP là voucher miễn phí vận chuyển toàn quốc (30.000₫), miễn phí cước ship trực tiếp
+      // Không trừ đúp thêm 30.000₫ vào tiền hàng sách
+      calculatedDiscount = 0;
+    } else if (appliedCouponType === "percent") {
       calculatedDiscount = (subtotal * (appliedCouponValue || (appliedDiscount * 100))) / 100;
       if (appliedCouponMaxDiscount && appliedCouponMaxDiscount > 0 && calculatedDiscount > appliedCouponMaxDiscount) {
         calculatedDiscount = appliedCouponMaxDiscount;
@@ -2489,9 +2496,9 @@ export default function App() {
       return (
         <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans">
           {toastMessage && (
-            <div className="fixed bottom-6 right-6 z-[9999] bg-slate-800 text-white px-5 py-3 rounded-2xl shadow-lg flex items-center space-x-3 border border-slate-700">
-              <Sparkles className="w-5 h-5 text-amber-400" />
-              <span className="text-sm font-medium">{toastMessage}</span>
+            <div className="fixed top-6 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-800/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4">
+              <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
+              <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
             </div>
           )}
 
@@ -2576,11 +2583,11 @@ export default function App() {
 
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 font-sans flex flex-col justify-between">
-        {/* Toast Notification */}
+        {/* Toast Notification - Chuyển lên góc trên bên phải để không che khuất nút thao tác */}
         {toastMessage && (
-          <div className="fixed bottom-6 right-6 z-[9999] bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-lg flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-bottom-5">
-            <Sparkles className="w-5 h-5 text-amber-400" />
-            <span className="text-sm font-medium">{toastMessage}</span>
+          <div className="fixed top-20 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-900/95 backdrop-blur-md text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 pointer-events-auto">
+            <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
           </div>
         )}
 
@@ -2595,9 +2602,9 @@ export default function App() {
                   B
                 </div>
                 <div className="min-w-0">
-                  <h1 className="text-sm sm:text-lg font-black tracking-tight leading-tight flex items-center space-x-1.5 sm:space-x-2.5 truncate">
-                    <span>BookStore Admin</span>
-                    <span className="hidden md:inline text-xs font-semibold text-blue-400 uppercase tracking-wider">
+                  <h1 className="text-sm sm:text-lg font-black tracking-tight leading-tight flex items-center space-x-1.5 sm:space-x-2.5">
+                    <span className="shrink-0">BookStore Admin</span>
+                    <span className="hidden md:inline text-xs font-semibold text-blue-400 uppercase tracking-wider truncate">
                       &bull; Quản Trị Nhà Sách
                     </span>
                   </h1>
@@ -2690,11 +2697,11 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col justify-between">
       <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
-        {/* Toast Notification */}
+        {/* Toast Notification - Chuyển lên góc trên bên phải để không che khuất nút Đặt hàng và Checkout */}
         {toastMessage && (
-          <div className="fixed bottom-6 right-6 z-[9999] bg-slate-900 text-white px-5 py-3 rounded-2xl shadow-lg flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-bottom-5">
-            <Sparkles className="w-5 h-5 text-amber-400" />
-            <span className="text-sm font-medium">{toastMessage}</span>
+          <div className="fixed top-20 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-900/95 backdrop-blur-md text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 pointer-events-auto">
+            <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
+            <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
           </div>
         )}
 
@@ -3395,7 +3402,7 @@ export default function App() {
                           );
                         })}
                       </select>
-                      <ChevronDown className="w-4 h-4 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      {/* Đã chuẩn hóa mũi tên dropdown đơn bằng CSS SVG trong index.css */}
                     </div>
                   </div>
 

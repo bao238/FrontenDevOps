@@ -2,8 +2,11 @@ import React, { useState, useMemo, useEffect, useRef } from "react";
 // Import createPortal để render modal trực tiếp ra document.body, tránh lỗi cắt ngang header do stacking context hoặc space-y
 import { createPortal } from "react-dom";
 import { Product, CATEGORIES, ReviewItem, normalizeCategoryName } from "../data/products";
-import { UserAccount } from "../data/users";
+import { UserAccount, DEFAULT_AVATAR } from "../data/users";
 import { api } from "../services/api";
+
+// URL ảnh bìa sách dự phòng chuẩn khi ảnh chính bị lỗi
+const DEFAULT_BOOK_COVER = "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80";
 import {
   LayoutList,
   LayoutGrid,
@@ -107,6 +110,9 @@ export interface OrderRecord {
   reviewComment?: string;
   reviewedAt?: string;
   receivedAt?: string;
+  total?: number;
+  couponCode?: string;
+  discountAmount?: number;
 }
 
 interface AdminPanelProps {
@@ -250,6 +256,11 @@ export default function AdminPanel({
   const [selectedProductReviewFilter, setSelectedProductReviewFilter] = useState<string>("all");
   const [deletingReviewId, setDeletingReviewId] = useState<string | null>(null);
 
+  // Modal độc lập xem đánh giá của 1 sản phẩm (Không can thiệp vào bộ lọc chung tab Đánh Giá)
+  const [viewingProductReviewsModal, setViewingProductReviewsModal] = useState<Product | null>(null);
+  const [productModalReviews, setProductModalReviews] = useState<any[]>([]);
+  const [isLoadingProductModalReviews, setIsLoadingProductModalReviews] = useState(false);
+
   // Modal Phân Quyền & Khóa / Mở Khóa Tài Khoản Người Dùng
   const [roleModalUser, setRoleModalUser] = useState<UserAccount | null>(null);
   const [roleModalRole, setRoleModalRole] = useState<"admin" | "staff" | "customer">("customer");
@@ -263,6 +274,26 @@ export default function AdminPanel({
 
   // Lọc đánh giá theo nhóm cảm xúc (Tất cả, 5 sao, 4 sao, Tích cực 4-5 sao, Cần hỗ trợ 1-2 sao)
   const [reviewSentimentFilter, setReviewSentimentFilter] = useState<string>("all");
+
+  // Tự động tải đánh giá riêng khi mở Modal xem đánh giá của 1 cuốn sách
+  useEffect(() => {
+    if (!viewingProductReviewsModal) {
+      setProductModalReviews([]);
+      return;
+    }
+    setIsLoadingProductModalReviews(true);
+    api.getProductReviews(viewingProductReviewsModal.id)
+      .then((res) => {
+        setProductModalReviews(Array.isArray(res) ? res : (res as any)?.data || []);
+      })
+      .catch((err) => {
+        console.error("Lỗi khi tải đánh giá sản phẩm:", err);
+        setProductModalReviews([]);
+      })
+      .finally(() => {
+        setIsLoadingProductModalReviews(false);
+      });
+  }, [viewingProductReviewsModal]);
 
   // Xử lý lưu Phân Quyền & Khóa/Mở Khóa Người Dùng (Cập nhật tức thì không cần load lại trang)
   const handleSaveUserRoleStatus = async () => {
@@ -584,19 +615,11 @@ export default function AdminPanel({
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("focus", handleVisibilityOrFocus);
 
-    // Smart Polling mỗi 3 giây khi Admin đang mở tab Đơn Hàng để tự động tải đơn mới ngay lập tức
-    const pollTimer = setInterval(() => {
-      if (document.visibilityState === "visible" && adminTab === "orders") {
-        fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
-      }
-    }, 3000);
-
     return () => {
       channel?.close();
       window.removeEventListener("storage", handleStorageChange);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
-      clearInterval(pollTimer);
     };
   }, [adminOrderPage, adminOrdersPerPage, adminOrderFilter, debouncedOrderSearch, adminTab]);
 
@@ -636,8 +659,11 @@ export default function AdminPanel({
   }, [adminOrderFilter, debouncedOrderSearch]);
 
   useEffect(() => {
-    fetchServerOrders(adminOrderPage, adminOrdersPerPage);
-  }, [adminOrderPage, adminOrdersPerPage, adminOrderFilter, debouncedOrderSearch]);
+    // Chỉ nạp đơn hàng từ máy chủ khi Admin đang mở tab orders để loại bỏ request dư thừa lúc mount
+    if (adminTab === "orders") {
+      fetchServerOrders(adminOrderPage, adminOrdersPerPage);
+    }
+  }, [adminTab, adminOrderPage, adminOrdersPerPage, adminOrderFilter, debouncedOrderSearch]);
 
   const displayAdminOrders = serverOrders.length > 0 ? serverOrders : paginatedAdminOrders;
   const displayTotalOrderCount = serverTotalOrders > 0 ? serverTotalOrders : filteredAdminOrders.length;
@@ -671,9 +697,26 @@ export default function AdminPanel({
   };
 
   const handleDeleteOrderRealtime = (orderId: string) => {
+    // 1. Tìm đơn hàng bị xóa để cập nhật trừ KPI và doanh thu đồng bộ
+    const deletedOrder = serverOrders.find((o) => o.id === orderId) || orders.find((o) => o.id === orderId);
     orderPageCacheRef.current.clear();
     setServerOrders((prev) => prev.filter((o) => o.id !== orderId));
     setServerTotalOrders((prev) => Math.max(0, prev - 1));
+    // 2. Cập nhật số liệu thống kê KPI đơn hàng ngay lập tức
+    setServerOrderStats((prev) => {
+      const orderTotal = deletedOrder?.totalAmount || deletedOrder?.total || 0;
+      const status = deletedOrder?.status;
+      return {
+        ...prev,
+        total: Math.max(0, prev.total - 1),
+        totalRevenue: Math.max(0, (prev.totalRevenue || 0) - orderTotal),
+        pending: status === "Chờ xác nhận" ? Math.max(0, prev.pending - 1) : prev.pending,
+        pickup: status === "Chờ lấy hàng" ? Math.max(0, prev.pickup - 1) : prev.pickup,
+        shipping: (status === "Chờ giao hàng" || status === "Đang giao") ? Math.max(0, prev.shipping - 1) : prev.shipping,
+        completed: (status === "Hoàn tất" || Boolean(deletedOrder?.receivedAt)) ? Math.max(0, prev.completed - 1) : prev.completed,
+        canceled: status === "Đã hủy" ? Math.max(0, prev.canceled - 1) : prev.canceled,
+      };
+    });
     onDeleteOrder(orderId);
   };
 
@@ -779,8 +822,11 @@ export default function AdminPanel({
   };
 
   useEffect(() => {
-    fetchReviews(adminReviewPage, adminReviewsPerPage);
-  }, [adminReviewPage, adminReviewsPerPage, reviewRatingFilter, debouncedReviewSearchQuery, selectedProductReviewFilter]);
+    // Chỉ nạp đánh giá khi Admin đang mở tab reviews để tránh gọi trùng lặp lúc khởi chạy
+    if (adminTab === "reviews") {
+      fetchReviews(adminReviewPage, adminReviewsPerPage);
+    }
+  }, [adminTab, adminReviewPage, adminReviewsPerPage, reviewRatingFilter, debouncedReviewSearchQuery, selectedProductReviewFilter]);
 
   // Mở modal chỉnh sửa đánh giá
   const handleOpenEditReview = (rev: ReviewItem) => {
@@ -827,12 +873,23 @@ export default function AdminPanel({
     }
   };
 
-  // Xóa đánh giá trên MongoDB
+  // Xóa đánh giá trên hệ thống và đồng bộ số liệu KPI
   const handleDeleteReview = async (reviewId: string) => {
     try {
+      const targetReview = reviewsList.find((r) => r.id === reviewId);
       await api.deleteReview(reviewId);
       setReviewsList((prev) => prev.filter((r) => r.id !== reviewId));
       setTotalAdminReviews((prev) => Math.max(0, prev - 1));
+      // Cập nhật số liệu thống kê KPI đánh giá (tổng số đánh giá & đánh giá 5 sao)
+      setServerReviewStats((prev) => {
+        if (!prev) return null;
+        const isFiveStar = targetReview && targetReview.rating === 5;
+        return {
+          ...prev,
+          total: Math.max(0, prev.total - 1),
+          fiveStar: isFiveStar ? Math.max(0, prev.fiveStar - 1) : prev.fiveStar,
+        };
+      });
       reviewPageCacheRef.current.clear();
       setDeletingReviewId(null);
     } catch (err) {
@@ -1238,6 +1295,10 @@ export default function AdminPanel({
       }
     } catch (err) {
       console.error("Lỗi khi tải dữ liệu sản phẩm từ MongoDB:", err);
+      // Khi có lỗi từ server, xóa kết quả cũ để không hiển thị sai lệch
+      setServerProducts([]);
+      setServerTotalProducts(0);
+      setServerTotalProdPages(1);
     } finally {
       setIsLoadingServerProducts(false);
     }
@@ -1247,9 +1308,12 @@ export default function AdminPanel({
     fetchServerProducts(adminProdPage, adminProdPerPage);
   }, [adminProdPage, adminProdPerPage, selectedCategory, debouncedSearchQuery, selectedStockFilter]);
 
-  const displayAdminProducts = serverProducts.length > 0 ? serverProducts : paginatedAdminProducts;
-  const displayTotalProdPages = serverTotalProducts > 0 ? serverTotalProdPages : totalAdminProdPages;
-  const displayTotalProdCount = serverTotalProducts > 0 ? serverTotalProducts : filteredProducts.length;
+  // Khi người dùng có tìm kiếm hoặc lọc, hoặc server đã trả kết quả, luôn hiển thị kết quả máy chủ (kể cả khi rỗng)
+  // Tuyệt đối không fallback âm thầm về 35 sách mẫu cứng ban đầu
+  const isFilteringActive = Boolean(debouncedSearchQuery || selectedCategory !== "Tất cả" || selectedStockFilter !== "all");
+  const displayAdminProducts = isFilteringActive || serverProducts.length > 0 ? serverProducts : paginatedAdminProducts;
+  const displayTotalProdPages = isFilteringActive || serverTotalProducts > 0 ? serverTotalProdPages : totalAdminProdPages;
+  const displayTotalProdCount = isFilteringActive || serverTotalProducts > 0 ? serverTotalProducts : filteredProducts.length;
 
   // Đảm bảo trang sản phẩm không vượt quá tổng số trang máy chủ (Cho phép chuyển qua trang 5, 6, 7...)
   useEffect(() => {
@@ -1407,17 +1471,12 @@ export default function AdminPanel({
     }
   };
 
-  useEffect(() => {
-    fetchServerUsers(adminUserPage, adminUsersPerPage);
-  }, [adminUserPage, adminUsersPerPage, userRoleFilter, userStatusFilter, debouncedUserSearchQuery]);
-
-  // Tự động xóa cache và nạp lại người dùng khi chuyển sang tab users hoặc khi danh sách users bên ngoài thay đổi
+  // Chỉ nạp người dùng khi Admin đang mở tab users để chống gọi API trùng lặp lúc mount
   useEffect(() => {
     if (adminTab === "users") {
-      userPageCacheRef.current.clear();
       fetchServerUsers(adminUserPage, adminUsersPerPage);
     }
-  }, [adminTab, users]);
+  }, [adminTab, adminUserPage, adminUsersPerPage, userRoleFilter, userStatusFilter, debouncedUserSearchQuery]);
 
   const displayAdminUsers = serverUsers.length > 0 ? serverUsers : paginatedAdminUsers;
   const displayTotalUserCount = serverTotalUsers > 0 ? serverTotalUsers : filteredUsers.length;
@@ -2031,7 +2090,7 @@ export default function AdminPanel({
                 userPageCacheRef.current.clear();
                 fetchServerUsers(adminUserPage, adminUsersPerPage);
               }
-              if (onResetDefaultUsers) onResetDefaultUsers();
+              // Bỏ tự động gọi onResetDefaultUsers để tránh hiện toast che khuất dòng đầu bảng người dùng
             }}
             className={`px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 shrink-0 cursor-pointer ${
               adminTab === "users"
@@ -2218,6 +2277,9 @@ export default function AdminPanel({
                           <img
                             src={p.imageUrl}
                             alt={p.name}
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                            }}
                             className="w-12 h-12 rounded-xl object-cover bg-slate-100 shrink-0 border border-slate-200"
                           />
                           <div className="min-w-0 max-w-xs">
@@ -2296,11 +2358,8 @@ export default function AdminPanel({
                         <div className="flex items-center justify-end space-x-2">
                           <button
                             type="button"
-                            onClick={() => {
-                              setSelectedProductReviewFilter(p.id);
-                              setAdminTab("reviews");
-                            }}
-                            className="p-1.5 text-amber-500 hover:bg-amber-50 rounded-lg transition-colors"
+                            onClick={() => setViewingProductReviewsModal(p)}
+                            className="p-1.5 text-amber-500 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
                             title={`Xem đánh giá của ${p.name}`}
                           >
                             <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
@@ -2423,7 +2482,7 @@ export default function AdminPanel({
                 </p>
               </div>
               <span className="text-xs text-slate-600 font-semibold bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 self-start sm:self-auto">
-                Lưu trữ tự động MongoDB Container
+                Lưu trữ tự động hệ thống đám mây
               </span>
             </div>
 
@@ -2564,7 +2623,7 @@ export default function AdminPanel({
                       <th className="py-3.5 px-4 w-[280px]">Sản Phẩm Đã Mua</th>
                       <th className="py-3.5 px-4 w-[180px]">Tổng Tiền</th>
                       <th className="py-3.5 px-4 w-[160px] text-center">Trạng Thái</th>
-                      <th className="py-3.5 px-4 w-[130px] text-center">Thao Tác</th>
+                      <th className="py-3.5 px-4 w-[180px] min-w-[180px] text-center">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -2743,8 +2802,8 @@ export default function AdminPanel({
                             </div>
                           </td>
 
-                          {/* Cột 6: Thao Tác - Chuẩn mực 3 nút cố định (Xem chi tiết, In hóa đơn, Xóa) cân đối hoàn hảo */}
-                          <td className="py-3.5 px-4 text-center align-middle">
+                          {/* Cột 6: Thao Tác - Chuẩn mực 3 nút cố định (Xem chi tiết, In hóa đơn, Xóa) mở rộng 180px */}
+                          <td className="py-3.5 px-4 w-[180px] min-w-[180px] text-center align-middle">
                             <div className="flex items-center justify-center space-x-1.5">
                               {/* Xem chi tiết */}
                               <button
@@ -3006,6 +3065,9 @@ export default function AdminPanel({
                                 <img
                                   src={it.product?.imageUrl || "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=800&q=80"}
                                   alt={it.product?.name || "Sách"}
+                                  onError={(e) => {
+                                    (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                                  }}
                                   className="w-8 h-8 rounded-lg object-cover"
                                 />
                                 <span className="text-slate-800 font-medium">
@@ -3076,7 +3138,7 @@ export default function AdminPanel({
               </div>
               <div>
                 <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Tổng người dùng</p>
-                <h3 className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{userStats.total}</h3>
+                <h3 className="text-base sm:text-lg font-black text-slate-900 mt-0.5">{Number(userStats.total || 0).toLocaleString("vi-VN")}</h3>
               </div>
             </div>
 
@@ -3087,7 +3149,7 @@ export default function AdminPanel({
               <div>
                 <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Quản trị &amp; Nhân viên</p>
                 <h3 className="text-base sm:text-lg font-black text-blue-700 mt-0.5">
-                  {userStats.adminCount + userStats.staffCount}
+                  {Number((userStats.adminCount || 0) + (userStats.staffCount || 0)).toLocaleString("vi-VN")}
                 </h3>
               </div>
             </div>
@@ -3098,7 +3160,7 @@ export default function AdminPanel({
               </div>
               <div>
                 <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Khách hàng</p>
-                <h3 className="text-base sm:text-lg font-black text-emerald-600 mt-0.5">{userStats.customerCount}</h3>
+                <h3 className="text-base sm:text-lg font-black text-emerald-600 mt-0.5">{Number(userStats.customerCount || 0).toLocaleString("vi-VN")}</h3>
               </div>
             </div>
 
@@ -3108,7 +3170,7 @@ export default function AdminPanel({
               </div>
               <div>
                 <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Tài khoản bị khóa</p>
-                <h3 className="text-base sm:text-lg font-black text-red-600 mt-0.5">{userStats.lockedCount}</h3>
+                <h3 className="text-base sm:text-lg font-black text-red-600 mt-0.5">{Number(userStats.lockedCount || 0).toLocaleString("vi-VN")}</h3>
               </div>
             </div>
           </div>
@@ -3227,8 +3289,11 @@ export default function AdminPanel({
                         <td className="py-3 px-3">
                           <div className="flex items-center space-x-3">
                             <img
-                              src={user.avatarUrl || "/default-avatar.png"}
+                              src={user.avatarUrl || DEFAULT_AVATAR}
                               alt={user.name}
+                              onError={(e) => {
+                                (e.target as HTMLImageElement).src = DEFAULT_AVATAR;
+                              }}
                               className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
                             />
                             <div>
@@ -3243,19 +3308,19 @@ export default function AdminPanel({
                           </div>
                         </td>
 
-                        {/* Email & Phone */}
+                        {/* Email & Phone - Ẩn thông tin liên hệ phụ trên màn hình hẹp */}
                         <td className="py-3 px-3">
                           <div className="space-y-1">
                             <div className="flex items-center space-x-1.5 text-slate-800 text-xs font-semibold">
                               <Mail className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                              <span>{user.email}</span>
+                              <span className="truncate">{user.email}</span>
                             </div>
-                            <div className="flex items-center space-x-1.5 text-slate-600 text-xs font-medium">
+                            <div className="hidden lg:flex items-center space-x-1.5 text-slate-600 text-xs font-medium">
                               <Phone className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                               <span>{user.phone || "Chưa cập nhật SĐT"}</span>
                             </div>
                             {user.address && (
-                              <div className="flex items-center space-x-1.5 text-slate-600 text-xs truncate max-w-xs font-medium">
+                              <div className="hidden lg:flex items-center space-x-1.5 text-slate-600 text-xs truncate max-w-xs font-medium">
                                 <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                                 <span className="truncate">{user.address}</span>
                               </div>
@@ -3415,7 +3480,7 @@ export default function AdminPanel({
               </div>
               <div>
                 <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider">Lưu trữ dữ liệu</p>
-                <h3 className="text-sm sm:text-base font-black text-slate-900 mt-0.5">MongoDB Reviews</h3>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 mt-0.5">Đánh Giá Sản Phẩm</h3>
               </div>
             </div>
           </div>
@@ -3526,7 +3591,7 @@ export default function AdminPanel({
             {/* Reviews List - Giữ nguyên bảng cũ khi chuyển trang để chống chớp giật (Keep Previous Data) */}
             {isLoadingReviews && displayAdminReviews.length === 0 ? (
               <div className="text-center py-12 text-slate-500 text-sm">
-                Đang tải đánh giá từ MongoDB...
+                Đang tải danh sách đánh giá...
               </div>
             ) : displayAdminReviews.length === 0 ? (
               <div className="text-center py-12 text-slate-500 space-y-2">
@@ -3544,14 +3609,15 @@ export default function AdminPanel({
                       <th className="py-3 px-4 w-36">Mã &amp; Ngày</th>
                       <th className="py-3 px-4 w-44">Sản Phẩm (Mã FK)</th>
                       <th className="py-3 px-4 w-36">Người Đánh Giá</th>
-                      <th className="py-3 px-4 w-28">Số Sao</th>
+                      <th className="py-3 px-4 w-32 min-w-[128px] whitespace-nowrap">Số Sao</th>
                       <th className="py-3 px-4">Nội Dung Nhận Xét</th>
-                      <th className="py-3 px-4 w-24 text-right">Thao Tác</th>
+                      <th className="py-3 px-4 w-44 min-w-[176px] text-right whitespace-nowrap">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     {displayAdminReviews.map((rev) => {
                       const relatedProduct = products.find((p) => p.id === rev.productId);
+                      const prodDisplayName = (rev as any).productName || relatedProduct?.name || rev.productId || "Ấn phẩm sách";
                       return (
                         <tr key={rev.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3.5 px-4 font-mono text-xs">
@@ -3560,11 +3626,11 @@ export default function AdminPanel({
                           </td>
 
                           <td className="py-3.5 px-4">
-                            <div className="font-semibold text-slate-900 text-sm line-clamp-1">
-                              {relatedProduct ? relatedProduct.name : rev.productId || "Chưa gắn mã"}
+                            <div className="font-semibold text-slate-900 text-sm line-clamp-1" title={prodDisplayName}>
+                              {prodDisplayName}
                             </div>
-                            <span className="inline-block mt-0.5 text-xs font-mono px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                              FK: {rev.productId || "None"}
+                            <span className="inline-block mt-0.5 text-xs font-mono px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 font-medium">
+                              Mã SP: {rev.productId || "None"}
                             </span>
                           </td>
 
@@ -3577,8 +3643,8 @@ export default function AdminPanel({
                             )}
                           </td>
 
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center space-x-1">
+                          <td className="py-3.5 px-4 w-32 min-w-[128px] whitespace-nowrap">
+                            <div className="flex items-center space-x-1 whitespace-nowrap">
                               {[1, 2, 3, 4, 5].map((star) => (
                                 <Star
                                   key={star}
@@ -3625,8 +3691,8 @@ export default function AdminPanel({
                             </div>
                           </td>
 
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end space-x-1.5">
+                          <td className="py-3.5 px-4 w-44 min-w-[176px] text-right">
+                            <div className="flex items-center justify-end space-x-1.5 whitespace-nowrap">
                               {/* Nút Phản hồi khách hàng: Cỡ chữ text-xs chuẩn WCAG, dùng màu xanh doanh nghiệp thay vì màu tím AI Palette */}
                               <button
                                 type="button"
@@ -3668,7 +3734,7 @@ export default function AdminPanel({
                                 type="button"
                                 onClick={() => setDeletingReviewId(rev.id)}
                                 className="h-7 w-7 flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer shrink-0"
-                                title="Xóa đánh giá khỏi MongoDB"
+                                title="Xóa đánh giá khỏi hệ thống"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -3722,7 +3788,7 @@ export default function AdminPanel({
             <div>
               <h3 className="font-bold text-slate-900 text-base">Xóa Đánh Giá Này?</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Hành động này sẽ xóa vĩnh viễn đánh giá khỏi collection <strong>reviews</strong> trên MongoDB và tự động tính lại điểm số trung bình của sản phẩm.
+                Hành động này sẽ xóa vĩnh viễn đánh giá khỏi hệ thống và tự động tính lại điểm số trung bình của sản phẩm.
               </p>
             </div>
             <div className="flex space-x-2 pt-2">
@@ -3850,7 +3916,7 @@ export default function AdminPanel({
                 className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center space-x-1.5"
               >
                 <Save className="w-3.5 h-3.5" />
-                <span>{isSavingReview ? "Đang lưu lên MongoDB..." : "Lưu Thay Đổi"}</span>
+                <span>{isSavingReview ? "Đang lưu..." : "Lưu Thay Đổi"}</span>
               </button>
             </div>
           </form>
@@ -4424,7 +4490,7 @@ export default function AdminPanel({
                   {userFormRole === "admin" ? (
                     <div className="px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center space-x-2">
                       <Shield className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span>Quản Trị Viên (Mặc định CSDL MongoDB)</span>
+                      <span>Quản Trị Viên (Hệ Thống)</span>
                     </div>
                   ) : (
                     <select
@@ -4636,8 +4702,8 @@ export default function AdminPanel({
                     {viewingOrderDetail.pickupTime || viewingOrderDetail.status !== "Chờ xác nhận" ? "✓" : "2"}
                   </div>
                   <div className="font-bold text-slate-800 mt-1 text-xs">Hẹn lấy hàng</div>
-                  <div className="text-xs text-slate-500 truncate max-w-[80px] mx-auto">
-                    {viewingOrderDetail.pickupTime ? new Date(viewingOrderDetail.pickupTime).toLocaleTimeString("vi-VN", { hour: '2-digit', minute: '2-digit' }) : "Chờ xếp"}
+                  <div className="text-xs text-slate-500 truncate max-w-[90px] mx-auto">
+                    {viewingOrderDetail.pickupTime ? new Date(viewingOrderDetail.pickupTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : "Chờ xếp"}
                   </div>
                 </div>
                 <div className={`w-6 sm:w-10 h-0.5 ${
@@ -4654,8 +4720,8 @@ export default function AdminPanel({
                     {viewingOrderDetail.status === "Hoàn tất" ? "✓" : "3"}
                   </div>
                   <div className="font-bold text-slate-800 mt-1 text-xs">Đang giao</div>
-                  <div className="text-xs text-slate-500 truncate max-w-[80px] mx-auto">
-                    {viewingOrderDetail.deliveryTime ? new Date(viewingOrderDetail.deliveryTime).toLocaleTimeString("vi-VN", { hour: '2-digit', minute: '2-digit' }) : (viewingOrderDetail.shippingCarrier ? viewingOrderDetail.shippingCarrier.slice(0, 8) : "GHN")}
+                  <div className="text-xs text-slate-500 truncate max-w-[90px] mx-auto">
+                    {viewingOrderDetail.deliveryTime ? new Date(viewingOrderDetail.deliveryTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : (viewingOrderDetail.shippingCarrier ? viewingOrderDetail.shippingCarrier.slice(0, 8) : "GHN")}
                   </div>
                 </div>
                 <div className={`w-6 sm:w-10 h-0.5 ${
@@ -4746,6 +4812,36 @@ export default function AdminPanel({
                     Chi tiết sản phẩm đã được tổng hợp trong đơn hàng.
                   </div>
                 )}
+              </div>
+            </div>
+
+            {/* Bảng chi tiết chi phí, giảm giá và phí vận chuyển */}
+            <div className="space-y-1.5 text-xs border-t border-slate-100 pt-3">
+              <div className="flex justify-between text-slate-600">
+                <span>Tạm tính tiền hàng:</span>
+                <span className="font-semibold text-slate-800">
+                  {formatVND(
+                    Array.isArray(viewingOrderDetail.items)
+                      ? viewingOrderDetail.items.reduce((s: number, it: any) => s + (Number(it.product?.price) || 0) * (Number(it.quantity) || 1), 0)
+                      : viewingOrderDetail.totalAmount
+                  )}
+                </span>
+              </div>
+              {Boolean(viewingOrderDetail.discountAmount && viewingOrderDetail.discountAmount > 0) && (
+                <div className="flex justify-between text-emerald-600 font-semibold">
+                  <span>Mã giảm giá {viewingOrderDetail.couponCode ? `(${viewingOrderDetail.couponCode})` : ""}:</span>
+                  <span>-{formatVND(viewingOrderDetail.discountAmount || 0)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-slate-600">
+                <span>Phí vận chuyển:</span>
+                <span className="font-semibold text-slate-800">
+                  {viewingOrderDetail.couponCode === "FREESHIP" ? (
+                    <span className="text-emerald-600 font-bold">Miễn phí (Voucher FREESHIP)</span>
+                  ) : (
+                    formatVND(30000)
+                  )}
+                </span>
               </div>
             </div>
 
@@ -5015,6 +5111,81 @@ export default function AdminPanel({
         onClose={() => setSchedulingOrder(null)}
         onConfirmSchedule={handleConfirmSchedule}
       />
+
+      {/* MODAL XEM ĐÁNH GIÁ RIÊNG CỦA 1 SẢN PHẨM */}
+      {viewingProductReviewsModal && createPortal(
+        <div className="fixed inset-0 !m-0 !top-0 !left-0 !right-0 !bottom-0 z-[100] bg-slate-900/70 backdrop-blur-sm overflow-y-auto flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[85vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center space-x-3">
+                <img
+                  src={viewingProductReviewsModal.imageUrl}
+                  alt={viewingProductReviewsModal.name}
+                  className="w-10 h-12 object-cover rounded-lg border border-slate-200 shrink-0"
+                />
+                <div className="min-w-0">
+                  <h3 className="text-base font-black text-slate-900 truncate max-w-sm">{viewingProductReviewsModal.name}</h3>
+                  <p className="text-xs text-slate-500">Đánh giá sản phẩm &bull; {viewingProductReviewsModal.rating} ⭐ ({viewingProductReviewsModal.reviewsCount || productModalReviews.length} lượt)</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingProductReviewsModal(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {isLoadingProductModalReviews ? (
+              <div className="py-8 text-center text-xs text-slate-500">Đang tải danh sách nhận xét...</div>
+            ) : productModalReviews.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-500">Cuốn sách này chưa có bài đánh giá nào từ độc giả.</div>
+            ) : (
+              <div className="divide-y divide-slate-100 space-y-3 max-h-96 overflow-y-auto pr-1">
+                {productModalReviews.map((rev) => (
+                  <div key={rev.id} className="pt-3 first:pt-0 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center space-x-2">
+                        <span className="font-bold text-slate-800">{rev.author}</span>
+                        {rev.verified && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            ✓ Đã mua hàng
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-slate-400">{rev.date}</span>
+                    </div>
+                    <div className="flex items-center space-x-0.5 text-amber-400">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star key={s} className={`w-3.5 h-3.5 ${s <= rev.rating ? "fill-amber-400" : "text-slate-200"}`} />
+                      ))}
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">{rev.content}</p>
+                    {rev.adminReply && (
+                      <div className="p-2 bg-blue-50/70 rounded-xl border border-blue-100 text-blue-900 mt-1">
+                        <span className="font-bold block">Phản hồi từ shop:</span>
+                        <span>{rev.adminReply}</span>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 flex justify-end border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setViewingProductReviewsModal(null)}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

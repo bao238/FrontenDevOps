@@ -28,6 +28,8 @@ interface NotificationDropdownProps {
   onSelectNotification: (item: NotificationItem) => void;
   // Thao tác chuyển hướng tới trang danh sách thông báo đầy đủ
   onViewAll: () => void;
+  // Người dùng hiện tại để kiểm tra đăng nhập
+  currentUser?: any;
 }
 
 /**
@@ -88,7 +90,8 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
   onMarkAsRead,
   onMarkAllAsRead,
   onSelectNotification,
-  onViewAll
+  onViewAll,
+  currentUser
 }) => {
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -217,19 +220,21 @@ export const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         )}
       </div>
 
-      {/* Footer Dropdown: Xem tất cả thông báo */}
-      <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center">
-        <button
-          onClick={() => {
-            onClose();
-            onViewAll();
-          }}
-          className="w-full py-2 px-3 text-xs font-bold text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition-colors flex items-center justify-center space-x-1.5"
-        >
-          <span>Xem toàn bộ thông báo</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
+      {/* Footer Dropdown: Chỉ hiển thị Xem toàn bộ thông báo khi người dùng đã đăng nhập */}
+      {currentUser && (
+        <div className="p-2.5 bg-slate-50 border-t border-slate-100 text-center">
+          <button
+            onClick={() => {
+              onClose();
+              onViewAll();
+            }}
+            className="w-full py-2 px-3 text-xs font-bold text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-xl transition-colors flex items-center justify-center space-x-1.5"
+          >
+            <span>Xem toàn bộ thông báo</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

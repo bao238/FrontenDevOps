@@ -81,11 +81,13 @@ export default function CartPage({
   };
 
   const totalItemsCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  // Tổng số lượng cuốn sách thực tế của các dòng được tick chọn
+  const selectedTotalQuantity = cart
+    .filter((i) => activeSelectedIds.includes(i.product.id))
+    .reduce((sum, item) => sum + item.quantity, 0);
 
-  // Ngưỡng Miễn Phí Vận Chuyển toàn quốc: 250.000₫
-  const FREE_SHIPPING_THRESHOLD = 250000;
-  const shippingProgress = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
-  const remainingForFreeShip = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
+  // Voucher FREESHIP toàn quốc
+  const isFreeshipApplied = promoCode.toUpperCase() === "FREESHIP" || shippingFee === 0;
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">
@@ -135,7 +137,7 @@ export default function CartPage({
           </div>
 
           <div className="space-y-2">
-            <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 break-words px-2">
               Giỏ sách của bạn hiện đang trống!
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
@@ -158,50 +160,40 @@ export default function CartPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* LEFT: CART ITEMS LIST (8 COLS) */}
           <div className="lg:col-span-8 space-y-4">
-            {/* Thanh tiến trình Miễn Phí Vận Chuyển (Freeship Progress Bar) */}
+            {/* Banner Voucher Miễn Phí Vận Chuyển (Freeship Voucher) */}
             <div className="bg-white rounded-3xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-3">
               <div className="flex items-center justify-between text-xs sm:text-sm font-semibold">
                 <div className="flex items-center space-x-2.5">
                   <div
                     className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
-                      shippingProgress >= 100
+                      shippingFee === 0
                         ? "bg-emerald-100 text-emerald-600 shadow-sm"
                         : "bg-blue-100 text-blue-600 shadow-sm"
                     }`}
                   >
                     <Truck className="w-4 h-4" />
                   </div>
-                  {shippingProgress >= 100 ? (
+                  {shippingFee === 0 ? (
                     <span className="text-emerald-700 font-bold">
-                      🎉 Tuyệt vời! Bạn đã đủ điều kiện được <strong className="text-emerald-800">Miễn Phí Vận Chuyển</strong> toàn quốc!
+                      🎉 Tuyệt vời! Bạn đã áp dụng thành công voucher <strong className="text-emerald-800">Miễn Phí Vận Chuyển</strong> toàn quốc!
                     </span>
                   ) : (
                     <span className="text-slate-700">
-                      Mua thêm <strong className="text-blue-600 font-bold">{formatVND(remainingForFreeShip)}</strong> để được <strong className="text-emerald-600 font-bold">Freeship toàn quốc</strong>!
+                      Mọi đơn hàng đều có voucher freeship. Nhập mã <strong className="text-blue-600 font-bold">FREESHIP</strong> tại ô giảm giá để được miễn phí ship!
                     </span>
                   )}
                 </div>
-                <span
-                  className={`font-mono text-xs sm:text-sm font-black px-2 py-0.5 rounded-lg ${
-                    shippingProgress >= 100
+                <button
+                  type="button"
+                  onClick={() => setPromoCode("FREESHIP")}
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg transition-colors ${
+                    shippingFee === 0
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      : "bg-blue-50 text-blue-700 border border-blue-200"
+                      : "bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 cursor-pointer"
                   }`}
                 >
-                  {shippingProgress}%
-                </span>
-              </div>
-
-              {/* Progress track */}
-              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden p-0.5 border border-slate-200/50">
-                <div
-                  className={`h-full transition-all duration-500 rounded-full ${
-                    shippingProgress >= 100
-                      ? "bg-gradient-to-r from-emerald-500 to-teal-400"
-                      : "bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-600"
-                  }`}
-                  style={{ width: `${shippingProgress}%` }}
-                />
+                  {shippingFee === 0 ? "✓ Đã Freeship" : "Áp mã FREESHIP"}
+                </button>
               </div>
             </div>
 
@@ -433,7 +425,7 @@ export default function CartPage({
                     type="text"
                     value={promoCode}
                     onChange={(e) => setPromoCode(e.target.value)}
-                    placeholder="VD: BOOKWORM10 hoặc DEVOPS10"
+                    placeholder="Nhập mã (VD: FREESHIP)"
                     className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs uppercase font-mono tracking-wider focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   <button
@@ -474,15 +466,18 @@ export default function CartPage({
               {/* Price Breakdown */}
               <div className="space-y-3 text-xs border-t border-slate-100 pt-4">
                 <div className="flex justify-between text-slate-600">
-                  <span>Tạm tính ({activeSelectedIds.length} cuốn đã chọn):</span>
+                  <span>Tạm tính ({selectedTotalQuantity} cuốn đã chọn):</span>
                   <span className="font-semibold text-slate-900">{formatVND(subtotal)}</span>
                 </div>
 
-                {appliedDiscount > 0 && (
+                {discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-semibold">
                     <span className="flex items-center space-x-1">
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Giảm giá khuyến mãi ({Math.round(appliedDiscount * 100)}%):</span>
+                      <span>
+                        Giảm giá khuyến mãi
+                        {promoCode ? ` (${promoCode.toUpperCase()})` : (appliedDiscount > 0 && appliedDiscount < 1 ? ` (${Math.round(appliedDiscount * 100)}%)` : "")}:
+                      </span>
                     </span>
                     <span>-{formatVND(discountAmount)}</span>
                   </div>
@@ -492,7 +487,7 @@ export default function CartPage({
                   <span>Phí vận chuyển:</span>
                   <span>
                     {shippingFee === 0 ? (
-                      <span className="text-emerald-600 font-bold">Miễn phí</span>
+                      <span className="text-emerald-600 font-bold">Miễn phí (Voucher Freeship)</span>
                     ) : (
                       formatVND(shippingFee)
                     )}
@@ -531,7 +526,7 @@ export default function CartPage({
                 <span>
                   {activeSelectedIds.length === 0
                     ? "Vui Lòng Chọn Sách Để Mua"
-                    : `Tiến Hành Đặt Hàng (${activeSelectedIds.length} cuốn đã chọn)`}
+                    : `Tiến Hành Đặt Hàng (${selectedTotalQuantity} cuốn đã chọn)`}
                 </span>
               </button>
 
@@ -566,7 +561,10 @@ export default function CartPage({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-            {suggestedProducts.slice(0, 4).map((p) => (
+            {suggestedProducts
+              .filter((p) => p.inStock !== false && (p.stockQuantity === undefined || p.stockQuantity > 0))
+              .slice(0, 4)
+              .map((p) => (
               <div
                 key={p.id}
                 onClick={() => onSelectProduct(p)}

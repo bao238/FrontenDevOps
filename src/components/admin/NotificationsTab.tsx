@@ -185,17 +185,11 @@ export default function NotificationsTab() {
     }
   }, [currentPage, itemsPerPage, debouncedSearch, typeFilter, targetFilter]);
 
-  // Nạp danh sách mã giảm giá và danh sách người dùng để hỗ trợ form tạo thông báo
+  // Nạp danh sách mã giảm giá phục vụ form tạo thông báo (tải lười người dùng chỉ khi mở modal)
   const fetchAuxiliaryData = useCallback(async () => {
     try {
-      const [couponsData, usersRes] = await Promise.all([
-        api.getCoupons(),
-        api.getUsers({ limit: 100 })
-      ]);
+      const couponsData = await api.getCoupons();
       setAvailableCoupons(couponsData || []);
-      if (usersRes && Array.isArray(usersRes.data)) {
-        setAvailableUsers(usersRes.data);
-      }
     } catch (err) {
       console.warn("⚠️ Lỗi tải dữ liệu bổ trợ:", err);
     }
@@ -280,6 +274,14 @@ export default function NotificationsTab() {
     setSelectedCouponCode("");
     setCreateError(null);
     setIsCreateModalOpen(true);
+    // Tải lười danh sách người dùng khi mở modal tạo thông báo
+    if (availableUsers.length === 0) {
+      api.getUsers({ limit: 100 })
+        .then((res) => {
+          if (res && Array.isArray(res.data)) setAvailableUsers(res.data);
+        })
+        .catch(() => {});
+    }
   };
 
   // Xử lý khi Admin chọn nhanh một mã giảm giá trong form tạo thông báo

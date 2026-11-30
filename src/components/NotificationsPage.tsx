@@ -137,9 +137,25 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
     };
   }, [notifications]);
 
-  // Lọc thông báo theo bộ lọc và từ khóa tìm kiếm
+  // Lọc, khử trùng lặp và sắp xếp thông báo theo thời gian mới nhất
   const filteredNotifications = useMemo(() => {
-    return notifications.filter((item) => {
+    // 1. Khử trùng lặp theo ID hoặc nội dung/thời điểm
+    const seen = new Set<string>();
+    const deduplicated = notifications.filter((item) => {
+      const uniqueKey = item.id || `${item.type}_${item.title}_${item.createdAt}`;
+      if (seen.has(uniqueKey)) return false;
+      seen.add(uniqueKey);
+      return true;
+    });
+
+    // 2. Sắp xếp thứ tự thông báo theo ngày tạo mới nhất lên đầu
+    deduplicated.sort((a, b) => {
+      const timeA = new Date(a.createdAt || 0).getTime();
+      const timeB = new Date(b.createdAt || 0).getTime();
+      return timeB - timeA;
+    });
+
+    return deduplicated.filter((item) => {
       // 1. Lọc theo tab phân loại
       if (activeFilter === "unread" && item.isRead) return false;
       if (
@@ -554,7 +570,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                       e.stopPropagation();
                       handleItemAction(item);
                     }}
-                    className="w-[130px] min-w-[130px] px-3 py-1.5 bg-slate-900 hover:bg-blue-600 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center space-x-1.5 shadow-sm active:scale-95 cursor-pointer group-hover:bg-blue-600"
+                    className="w-[130px] min-w-[130px] px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-all flex items-center justify-center space-x-1.5 shadow-sm active:scale-95 cursor-pointer"
                   >
                     <span className="truncate">{config.actionText}</span>
                     <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />

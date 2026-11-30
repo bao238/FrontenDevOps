@@ -376,17 +376,17 @@ export default function ProfilePage({
         </div>
       </div>
 
-      {/* 3 Thẻ Đặc Quyền & Trạng Thái Thành Viên Cao Cấp (Đã loại bỏ Đơn mua & Đơn hàng theo yêu cầu) */}
+      {/* 3 Thẻ Đặc Quyền & Trạng Thái Thành Viên Cao Cấp - Bọc chống tràn và chống bẻ dòng xấu */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4">
         {/* Thẻ 1: Hạng thành viên & Điểm tích lũy */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between">
-          <div className="flex items-center space-x-3.5">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <Award className="w-6 h-6" />
             </div>
-            <div>
-              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider">Hạng Thành Viên</span>
-              <span className="text-base sm:text-lg font-black text-amber-600">Thẻ Vàng (180 Điểm)</span>
+            <div className="min-w-0 flex-1">
+              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider truncate">Hạng Thành Viên</span>
+              <span className="text-sm sm:text-base font-black text-amber-600 truncate block">Thẻ Vàng (180 Điểm)</span>
             </div>
           </div>
           <span className="text-xs bg-amber-100 text-amber-900 font-black px-2.5 py-1 rounded-full shrink-0">
@@ -395,14 +395,14 @@ export default function ProfilePage({
         </div>
 
         {/* Thẻ 2: Trạng thái bảo mật */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between">
-          <div className="flex items-center space-x-3.5">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-6 h-6" />
             </div>
-            <div>
-              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider">Bảo Mật Tài Khoản</span>
-              <span className="text-base sm:text-lg font-black text-emerald-700">Đã Xác Thực 100%</span>
+            <div className="min-w-0 flex-1">
+              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider truncate">Bảo Mật Tài Khoản</span>
+              <span className="text-sm sm:text-base font-black text-emerald-700 truncate block">Đã Xác Thực 100%</span>
             </div>
           </div>
           <span className="text-xs bg-emerald-100 text-emerald-900 font-black px-2.5 py-1 rounded-full shrink-0">
@@ -410,19 +410,19 @@ export default function ProfilePage({
           </span>
         </div>
 
-        {/* Thẻ 3: Quyền lợi độc giả */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between">
-          <div className="flex items-center space-x-3.5">
+        {/* Thẻ 3: Quyền lợi độc giả - Mã Voucher FREESHIP toàn sàn */}
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/90 shadow-2xs hover:shadow-md transition-all flex items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
             <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
               <Sparkles className="w-6 h-6" />
             </div>
-            <div>
-              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider">Đặc Quyền Độc Giả</span>
-              <span className="text-base sm:text-lg font-black text-blue-700">Freeship từ 250k</span>
+            <div className="min-w-0 flex-1">
+              <span className="block text-xs text-slate-500 font-bold uppercase tracking-wider truncate">Đặc Quyền Độc Giả</span>
+              <span className="text-sm sm:text-base font-black text-blue-700 truncate block">Mã FREESHIP Mọi Đơn</span>
             </div>
           </div>
           <span className="text-xs bg-blue-100 text-blue-900 font-black px-2.5 py-1 rounded-full shrink-0">
-            Book Club
+            FREESHIP
           </span>
         </div>
       </div>
@@ -613,14 +613,17 @@ export default function ProfilePage({
                   <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
-                    required
+                    disabled
+                    readOnly
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="email@example.com"
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-semibold"
+                    className="w-full pl-10 pr-10 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-600 font-semibold text-xs cursor-not-allowed select-none"
+                    title="Địa chỉ email đã được khóa cố định để bảo vệ tài khoản và xác thực"
                   />
+                  <Lock className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Email dùng để nhận thông báo đơn hàng và đăng nhập vào BookStore.</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Địa chỉ email được bảo vệ và khóa cố định để bảo mật tài khoản. Vui lòng liên hệ quản trị viên nếu cần đổi email.
+                </p>
               </div>
 
               <div>

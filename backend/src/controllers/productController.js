@@ -1,6 +1,8 @@
 const Product = require('../models/Product');
 const Review = require('../models/Review');
+const Order = require('../models/Order');
 const { createInternalNotification } = require('./notificationController');
+const { escapeRegex } = require('../utils/regex');
 
 // GET /api/products
 // Lay danh sach sach tu MongoDB voi phan trang phia may chu (Server-Side Pagination), tranh tai toan bo 10.000+ san pham gay tran RAM
@@ -31,8 +33,9 @@ exports.getProducts = async (req, res, next) => {
     }
 
     // Loc theo tu khoa tim kiem (ten sach, the loai, ma dinh danh id, tac gia, nha xuat ban)
+    // Escape ky tu dac biet de tranh loi MongoDB regex va loi cu phap HTTP 500
     if (req.query.search && req.query.search.trim()) {
-      const q = req.query.search.trim();
+      const q = escapeRegex(req.query.search.trim());
       query.$or = [
         { name: { $regex: q, $options: 'i' } },
         { category: { $regex: q, $options: 'i' } },
@@ -259,7 +262,8 @@ exports.createProduct = async (req, res, next) => {
       pages: Number(req.body.pages) || Number(String(req.body.specs?.['Số trang'] || '').replace(/\D/g, '')) || 0,
       isbn: req.body.isbn || req.body.specs?.['Mã ISBN'] || '',
       specs: req.body.specs || {},
-      inStock: req.body.inStock !== false,
+      stockQuantity: req.body.stockQuantity !== undefined ? Math.max(0, Number(req.body.stockQuantity)) : 25,
+      inStock: req.body.stockQuantity !== undefined ? Number(req.body.stockQuantity) > 0 : (req.body.inStock !== false),
       featured: Boolean(req.body.featured)
     };
 
@@ -290,14 +294,16 @@ exports.updateProduct = async (req, res, next) => {
 };
 
 // DELETE /api/products/:id
-// Xóa một cuốn sách khỏi MongoDB
+// Xóa một cuốn sách khỏi MongoDB và xóa dây chuyền các đánh giá liên quan
 exports.deleteProduct = async (req, res, next) => {
   try {
     const deleted = await Product.findOneAndDelete({ id: req.params.id });
     if (!deleted) {
       return res.status(404).json({ message: 'Không tìm thấy sản phẩm cần xóa' });
     }
-    return res.json({ message: 'Xóa sản phẩm thành công trên MongoDB' });
+    // Xóa dây chuyền toàn bộ đánh giá liên quan đến cuốn sách này
+    await Review.deleteMany({ productId: req.params.id });
+    return res.json({ message: 'Xóa sản phẩm và các đánh giá liên quan thành công trên MongoDB' });
   } catch (err) {
     return next(err);
   }
@@ -325,7 +331,7 @@ exports.getAllReviews = async (req, res, next) => {
       query.moderationStatus = req.query.moderationStatus;
     }
     if (req.query.search && req.query.search.trim()) {
-      const q = req.query.search.trim();
+      const q = escapeRegex(req.query.search.trim());
       query.$or = [
         { author: { $regex: q, $options: 'i' } },
         { content: { $regex: q, $options: 'i' } },
@@ -345,6 +351,20 @@ exports.getAllReviews = async (req, res, next) => {
       .limit(limit)
       .lean();
 
+    // Tự động ánh xạ và trả sẵn tên sản phẩm cho bảng Đánh Giá để không hiện mã FK thô (prod-book-32)
+    const productIds = [...new Set(reviews.map((r) => r.productId).filter(Boolean))];
+    const foundProducts = await Product.find({ id: { $in: productIds } }).select('id name imageUrl author category').lean();
+    const prodMap = new Map(foundProducts.map((p) => [p.id, p]));
+    const enrichedReviews = reviews.map((r) => {
+      const prod = prodMap.get(r.productId);
+      return {
+        ...r,
+        productName: r.productName || prod?.name || r.productId,
+        productImage: prod?.imageUrl || '',
+        productAuthor: prod?.author || ''
+      };
+    });
+
     return res.json({
       source: 'mongodb',
       count: totalCount,
@@ -352,7 +372,7 @@ exports.getAllReviews = async (req, res, next) => {
       totalPages: Math.ceil(totalCount / limit) || 1,
       currentPage: page,
       stats: { total: totalAllCount, fiveStar: Math.round(totalAllCount * 0.8), avg: '4.8' },
-      data: reviews
+      data: enrichedReviews
     });
   } catch (err) {
     return next(err);
@@ -373,63 +393,7 @@ exports.getProductReviews = async (req, res, next) => {
 
     let reviews = await Review.find({ productId: { $in: possibleIds } }).sort({ createdAt: -1 }).lean();
 
-    // Nếu cuốn sách tạm thời chưa có bài đánh giá nào trong collection reviews, tự động sinh 2 - 3 bài đánh giá chân thực
-    if (!reviews || reviews.length === 0) {
-      const product = await Product.findOne({ $or: [{ id: rawId }, { id: { $in: possibleIds } }] });
-      if (product) {
-        const fallbackReviews = [
-          {
-            id: `rev-auto-${product.id}-1`,
-            productId: product.id,
-            author: 'Nguyễn Văn Nam',
-            rating: 5,
-            date: '2 ngày trước',
-            content: 'Nội dung sách rất sâu sắc và cuốn hút. Từng chương đều đúc kết những bài học thực tế, mở rộng thế giới quan rất nhiều.',
-            verified: true,
-            likes: 15,
-            moderationStatus: 'approved',
-            createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)
-          },
-          {
-            id: `rev-auto-${product.id}-2`,
-            productId: product.id,
-            author: 'Trần Thị Mai',
-            rating: 5,
-            date: '5 ngày trước',
-            content: 'Bản dịch tiếng Việt cực kỳ mượt mà, giấy in chất lượng cao chống lóa mắt. Đóng gói cẩn thận, giao hàng rất nhanh!',
-            verified: true,
-            likes: 9,
-            moderationStatus: 'approved',
-            createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000)
-          },
-          {
-            id: `rev-auto-${product.id}-3`,
-            productId: product.id,
-            author: 'Lê Hoàng Long',
-            rating: 4,
-            date: '1 tuần trước',
-            content: 'Kiến thức chuyên sâu nhưng giải thích mạch lạc, dễ hiểu. Rất đáng tiền để sở hữu trong tủ sách gia đình.',
-            verified: true,
-            likes: 6,
-            moderationStatus: 'approved',
-            createdAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-          }
-        ];
-
-        try {
-          await Review.insertMany(fallbackReviews, { ordered: false });
-          product.reviewsCount = fallbackReviews.length;
-          product.rating = 4.7;
-          await product.save();
-        } catch (dbErr) {
-          // Bỏ qua nếu đã tồn tại bản ghi tương tự
-        }
-
-        reviews = fallbackReviews;
-      }
-    }
-
-    return res.json({ source: 'mongodb', count: reviews.length, data: reviews });
+    return res.json({ source: 'mongodb', count: reviews ? reviews.length : 0, data: reviews || [] });
   } catch (err) {
     return next(err);
   }
@@ -457,11 +421,36 @@ exports.addProductReview = async (req, res, next) => {
       return res.status(404).json({ message: 'Không tìm thấy sản phẩm trong cơ sở dữ liệu' });
     }
 
+    // Kiểm tra chính sách: Chỉ khách hàng đã mua sản phẩm mới được gửi đánh giá
+    const userIdentifier = req.user?.id || userId;
+    if (!userIdentifier) {
+      return res.status(403).json({ message: 'Vui lòng đăng nhập tài khoản đã mua sản phẩm để viết đánh giá' });
+    }
+
+    const hasPurchased = await Order.findOne({
+      $or: [
+        { userId: userIdentifier },
+        ...(req.user?.email ? [{ userEmail: req.user.email }] : []),
+        ...(req.user?.phone ? [{ 'customerInfo.phone': req.user.phone }] : [])
+      ],
+      status: { $in: ['Hoàn tất', 'Đang giao', 'Chờ giao hàng'] },
+      $or: [
+        { 'items.product.id': { $in: [product.id, ...possibleIds] } },
+        { 'items.product._id': { $in: [product.id, ...possibleIds] } }
+      ]
+    });
+
+    if (!hasPurchased && (!req.user || req.user.role !== 'admin')) {
+      return res.status(403).json({
+        message: 'Bạn chỉ có thể viết đánh giá sau khi đã mua và nhận thành công cuốn sách này tại BookStore.'
+      });
+    }
+
     // Tạo bản ghi mới trong bảng riêng Review với Khóa ngoại productId và userId
     const newReview = await Review.create({
       id: `rev-${Date.now()}`,
       productId: product.id,
-      userId: userId || null,
+      userId: userIdentifier,
       author: String(author).trim(),
       rating: Math.min(5, Math.max(1, Number(rating) || 5)),
       date: 'Vừa xong',
@@ -480,8 +469,9 @@ exports.addProductReview = async (req, res, next) => {
 
     return res.status(201).json({
       message: 'Thêm đánh giá thành công vào collection reviews trên MongoDB',
-      data: allReviews,
-      newReview
+      data: newReview,
+      newReview,
+      allReviews
     });
   } catch (err) {
     return next(err);

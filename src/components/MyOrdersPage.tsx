@@ -25,6 +25,7 @@ import {
   Send,
   Sparkles,
   ThumbsUp,
+  Eye,
   X
 } from "lucide-react";
 import { Product } from "../data/products";
@@ -143,6 +144,9 @@ interface MyOrdersPageProps {
   onReviewOrder?: (orderId: string, rating: number, comment: string, reviewImage?: string) => void;
   // Cho phép chuyển ngay đơn từ "Chờ lấy hàng" sang "Chờ giao hàng" để test nhanh
   onTriggerPickup?: (orderId: string) => void;
+  // Hủy đơn hàng ở trạng thái Chờ xác nhận
+  onCancelOrder?: (orderId: string) => void;
+  isLoading?: boolean;
   // Tab ban đầu được chỉ định từ ProfilePage hoặc bên ngoài
   initialTab?: OrderTabKey;
 }
@@ -159,10 +163,13 @@ export default function MyOrdersPage({
   onConfirmReceived,
   onReviewOrder,
   onTriggerPickup,
+  onCancelOrder,
+  isLoading = false,
   initialTab = "all",
 }: MyOrdersPageProps) {
   // Trạng thái tab đang chọn trong khối 4 ô "Đơn mua" (mặc định ban đầu theo initialTab hoặc "all")
   const [selectedTab, setSelectedTab] = useState<OrderTabKey>(initialTab);
+  const [selectedDetailOrder, setSelectedDetailOrder] = useState<OrderRecord | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
   // State Modal Đánh Giá Sách
@@ -400,6 +407,38 @@ export default function MyOrdersPage({
     };
   };
 
+  if (!currentUser) {
+    return (
+      <div className="space-y-6 max-w-xl mx-auto py-12 text-center animate-in fade-in duration-300">
+        <div className="bg-white rounded-3xl border border-slate-200 p-8 sm:p-12 shadow-sm space-y-4">
+          <div className="w-16 h-16 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+            <Package className="w-8 h-8" />
+          </div>
+          <h2 className="text-xl font-bold text-slate-800">Vui lòng đăng nhập tài khoản</h2>
+          <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto">
+            Đăng nhập để theo dõi trạng thái đơn hàng, lịch trình giao nhận và lịch sử mua sắm của bạn tại BookStore.
+          </p>
+          <div className="pt-2 flex justify-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer transition-colors"
+            >
+              Đăng nhập ngay
+            </button>
+            <button
+              type="button"
+              onClick={onContinueShopping}
+              className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer transition-colors"
+            >
+              Xem cửa hàng
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Breadcrumbs & Nút Tiếp tục mua sắm */}
@@ -608,36 +647,28 @@ export default function MyOrdersPage({
         </div>
       </div>
 
-      {/* DANH SÁCH CÁC THẺ ĐƠN HÀNG (ĐÃ GỘP GỌN GÀNG, BỎ THANH TIẾN TRÌNH CỒNG KỀNH TRÊN TỪNG ĐƠN) */}
-      {!currentUser ? (
-        <div className="bg-white rounded-3xl border border-slate-200 p-8 sm:p-12 text-center shadow-sm space-y-5 max-w-lg mx-auto animate-in fade-in zoom-in-95">
-          <div className="w-20 h-20 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
-            <Package className="w-10 h-10" />
-          </div>
-          <div className="space-y-2">
-            <h3 className="text-base sm:text-lg font-black text-slate-900">
-              Bạn chưa đăng nhập tài khoản
-            </h3>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-              Vui lòng đăng nhập để theo dõi hành trình đơn hàng, xem trạng thái giao nhận và quản lý các đơn mua sắm của bạn.
-            </p>
-          </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="w-full sm:w-auto px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer"
-            >
-              Đăng nhập ngay
-            </button>
-            <button
-              type="button"
-              onClick={onContinueShopping}
-              className="w-full sm:w-auto px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-            >
-              Tiếp tục chọn sách
-            </button>
-          </div>
+      {/* DANH SÁCH CÁC THẺ ĐƠN HÀNG */}
+      {isLoading ? (
+        <div className="space-y-4">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="bg-white rounded-3xl border border-slate-200 p-5 space-y-4 animate-pulse">
+              <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                <div className="h-4 bg-slate-200 rounded w-32" />
+                <div className="h-4 bg-slate-200 rounded w-24" />
+              </div>
+              <div className="flex space-x-3">
+                <div className="w-16 h-20 bg-slate-200 rounded-xl shrink-0" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 bg-slate-200 rounded w-3/4" />
+                  <div className="h-3 bg-slate-200 rounded w-1/2" />
+                </div>
+              </div>
+              <div className="flex justify-between items-center pt-2">
+                <div className="h-5 bg-slate-200 rounded w-28" />
+                <div className="h-8 bg-slate-200 rounded-xl w-32" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : filteredOrders.length === 0 ? (
         <div className="bg-white rounded-3xl border border-dashed border-slate-300 p-10 sm:p-14 text-center shadow-sm space-y-4 max-w-xl mx-auto">
@@ -948,6 +979,34 @@ export default function MyOrdersPage({
                           <span>Xem Đánh Giá</span>
                         </button>
                       )}
+
+                      {/* Nút Hủy đơn: Hiển thị khi đơn đang ở trạng thái Chờ xác nhận */}
+                      {(ord.status === "Chờ xác nhận" || (ord.status === "Đang xử lý" && !ord.pickupTime)) && onCancelOrder && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm(`Bạn có chắc chắn muốn hủy đơn hàng #${ord.id}?`)) {
+                              onCancelOrder(ord.id);
+                            }
+                          }}
+                          className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition-colors flex items-center space-x-1.5 cursor-pointer shadow-xs"
+                          title="Hủy đơn hàng này"
+                        >
+                          <X className="w-3.5 h-3.5 text-rose-600" />
+                          <span>Hủy Đơn</span>
+                        </button>
+                      )}
+
+                      {/* Nút Xem Chi Tiết Đơn Hàng */}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDetailOrder(ord)}
+                        className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold transition-colors flex items-center space-x-1.5 cursor-pointer"
+                        title="Xem chi tiết đơn hàng"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-slate-600" />
+                        <span>Xem Chi Tiết</span>
+                      </button>
 
                       {/* Nút Đổi phương thức thanh toán: Hiển thị ở mục Chờ xác nhận & Chờ lấy hàng khi chưa thanh toán */}
                       {!isPaid && (ord.status === "Chờ xác nhận" || ord.status === "Đang xử lý" || ord.status === "Chờ lấy hàng") && onPayOrder && (
@@ -1413,6 +1472,117 @@ export default function MyOrdersPage({
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL XEM CHI TIẾT ĐƠN HÀNG DÀNH CHO KHÁCH HÀNG */}
+      {selectedDetailOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div>
+                <h3 className="text-base sm:text-lg font-black text-slate-900">Chi Tiết Đơn Hàng #{selectedDetailOrder.id}</h3>
+                <span className="text-xs text-slate-500">Ngày đặt: {selectedDetailOrder.date}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDetailOrder(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Thông tin người nhận */}
+            <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-xs space-y-1.5 font-medium">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Người nhận:</span>
+                <span className="font-bold text-slate-800">{selectedDetailOrder.customerInfo?.fullName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Số điện thoại:</span>
+                <span className="font-bold text-slate-800">{selectedDetailOrder.customerInfo?.phone}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Địa chỉ giao:</span>
+                <span className="font-bold text-slate-800 text-right max-w-xs">{selectedDetailOrder.customerInfo?.address}</span>
+              </div>
+              {selectedDetailOrder.shippingCarrier && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Đơn vị vận chuyển:</span>
+                  <span className="font-bold text-blue-700">{selectedDetailOrder.shippingCarrier}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Danh sách sản phẩm */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-slate-700">Sản phẩm trong đơn:</h4>
+              <div className="max-h-48 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-2xl p-2 bg-slate-50/50">
+                {selectedDetailOrder.items.map((it, idx) => (
+                  <div key={idx} className="py-2 flex items-center justify-between text-xs">
+                    <div className="flex items-center space-x-2.5">
+                      <img
+                        src={it.product?.imageUrl}
+                        alt={it.product?.name}
+                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-800 truncate max-w-xs">{it.product?.name}</p>
+                        <p className="text-slate-500">Đơn giá: {formatVND(it.product?.price || 0)}</p>
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="font-bold text-slate-800">x{it.quantity}</span>
+                      <p className="font-black text-blue-600">{formatVND((it.product?.price || 0) * (it.quantity || 1))}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Chi tiết thanh toán */}
+            <div className="space-y-1.5 text-xs border-t border-slate-100 pt-3">
+              <div className="flex justify-between text-slate-600">
+                <span>Tạm tính:</span>
+                <span className="font-semibold text-slate-800">
+                  {formatVND(
+                    selectedDetailOrder.items.reduce((s, it) => s + (it.product?.price || 0) * (it.quantity || 1), 0)
+                  )}
+                </span>
+              </div>
+              {Boolean(selectedDetailOrder.discountAmount && selectedDetailOrder.discountAmount > 0) && (
+                <div className="flex justify-between text-emerald-600 font-semibold">
+                  <span>Mã giảm giá {selectedDetailOrder.couponCode ? `(${selectedDetailOrder.couponCode})` : ""}:</span>
+                  <span>-{formatVND(selectedDetailOrder.discountAmount || 0)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-slate-600">
+                <span>Phí vận chuyển:</span>
+                <span className="font-semibold text-slate-800">
+                  {selectedDetailOrder.couponCode === "FREESHIP" ? (
+                    <span className="text-emerald-600 font-bold">Miễn phí (Voucher FREESHIP)</span>
+                  ) : (
+                    formatVND(30000)
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-200">
+                <span>Tổng cộng:</span>
+                <span className="text-blue-600 text-base">{formatVND(selectedDetailOrder.totalAmount)}</span>
+              </div>
+            </div>
+
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedDetailOrder(null)}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-md"
+              >
+                Đóng
+              </button>
+            </div>
           </div>
         </div>
       )}

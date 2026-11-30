@@ -198,21 +198,24 @@ export default function ProductDetailPage({
         userId: currentUser?.id
       });
 
-      if (res && res.data) {
-        setReviews((prev) => [res.data, ...prev]);
-      } else {
-        const newRev: ReviewItem = {
-          id: "rev-" + Date.now(),
-          author: authorName,
-          rating: reviewRating,
-          date: "Vừa xong",
-          content: reviewContent.trim(),
-          verified: true,
-          likes: 0,
-          imageUrl: reviewImage || undefined,
-          userId: currentUser?.id
-        };
-        setReviews((prev) => [newRev, ...prev]);
+      if (res) {
+        const newObj: ReviewItem = res.newReview || (Array.isArray(res.data) ? res.data[0] : res.data);
+        if (newObj && newObj.id && newObj.content) {
+          setReviews((prev) => [newObj, ...prev.filter((r) => r.id !== newObj.id)]);
+        } else {
+          const newRev: ReviewItem = {
+            id: "rev-" + Date.now(),
+            author: authorName,
+            rating: reviewRating,
+            date: "Vừa xong",
+            content: reviewContent.trim(),
+            verified: true,
+            likes: 0,
+            imageUrl: reviewImage || undefined,
+            userId: currentUser?.id
+          };
+          setReviews((prev) => [newRev, ...prev]);
+        }
       }
 
       // Nếu người dùng có đơn hàng tương ứng, đánh dấu luôn đơn hàng là đã đánh giá
@@ -929,10 +932,10 @@ export default function ProductDetailPage({
                   </span>
                 </div>
               ) : (
-                <div className="p-3 bg-blue-50/70 border border-blue-200 rounded-xl text-xs text-blue-800 flex items-center space-x-2">
-                  <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center space-x-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
                   <span>
-                    Chia sẻ cảm nhận chân thực của bạn về nội dung, chất lượng in ấn để cộng đồng bạn đọc BookStore cùng tham khảo!
+                    Chính sách BookStore: Chỉ những độc giả đã mua và nhận thành công cuốn sách này mới có thể gửi bài đánh giá.
                   </span>
                 </div>
               )}
@@ -944,6 +947,12 @@ export default function ProductDetailPage({
                 </div>
               )}
 
+              {(!userReceivedOrder && currentUser?.role !== "admin") ? (
+                <div className="text-center py-4 bg-slate-50 rounded-2xl border border-slate-200 text-slate-500 space-y-2">
+                  <p className="font-semibold text-slate-700">Bạn chưa mua hoặc chưa hoàn tất đơn hàng cho cuốn sách này.</p>
+                  <p className="text-xs">Hãy đặt mua và trải nghiệm tác phẩm để mở khóa tính năng viết nhận xét nhé!</p>
+                </div>
+              ) : (
               <form onSubmit={handleAddReview} className="space-y-4 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       {currentUser ? (
@@ -1069,6 +1078,7 @@ export default function ProductDetailPage({
                       <span>{isSubmittingReview ? "Đang gửi..." : "Gửi Nhận Xét"}</span>
                     </button>
                   </form>
+              )}
             </div>
           </div>
         )}

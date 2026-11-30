@@ -1,6 +1,7 @@
 const User = require('../models/User');
 const { hashPassword, verifyPassword } = require('../utils/password');
 const { JWT_EXPIRES_IN, signAccessToken, signRefreshToken, verifyRefreshToken } = require('../utils/jwt');
+const { escapeRegex } = require('../utils/regex');
 
 function formatAuthUser(user) {
   return {
@@ -266,11 +267,20 @@ exports.register = async (req, res, next) => {
 
     const created = await User.create(newUser);
     const safeUser = created.toSafeObject();
+
+    // Khi Admin tạo tài khoản từ Admin Panel (POST /api/users), KHÔNG cấp token đăng nhập trong response
+    if (isAdminRequest) {
+      return res.status(201).json({
+        message: 'Thêm tài khoản thành công trên MongoDB',
+        user: safeUser
+      });
+    }
+
     const token = signAccessToken(safeUser);
     const refreshToken = signRefreshToken(safeUser);
 
     return res.status(201).json({
-      message: isAdminRequest ? 'Thêm tài khoản thành công trên MongoDB' : 'Đăng ký tài khoản thành công',
+      message: 'Đăng ký tài khoản thành công',
       token,
       refreshToken,
       expiresIn: JWT_EXPIRES_IN,
@@ -296,7 +306,7 @@ exports.getUsers = async (req, res, next) => {
       query.status = req.query.status;
     }
     if (req.query.search && req.query.search.trim()) {
-      const q = req.query.search.trim();
+      const q = escapeRegex(req.query.search.trim());
       query.$or = [
         { name: { $regex: q, $options: 'i' } },
         { email: { $regex: q, $options: 'i' } },

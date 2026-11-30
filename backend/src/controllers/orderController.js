@@ -2,7 +2,9 @@ const Order = require('../models/Order');
 const OrderItem = require('../models/OrderItem');
 const Product = require('../models/Product');
 const Coupon = require('../models/Coupon');
+const User = require('../models/User');
 const { createInternalNotification } = require('./notificationController');
+const { escapeRegex } = require('../utils/regex');
 
 function buildCustomerOrderScope(user) {
   const scope = [{ userId: user.id }];
@@ -97,7 +99,7 @@ exports.getOrders = async (req, res, next) => {
       conditions.push({ status: req.query.status });
     }
     if (req.query.search && req.query.search.trim()) {
-      const q = req.query.search.trim();
+      const q = escapeRegex(req.query.search.trim());
       conditions.push({
         $or: [
           { id: { $regex: q, $options: 'i' } },
@@ -186,6 +188,14 @@ exports.getAllOrderItems = async (req, res, next) => {
 // POST /api/orders (Tạo đơn hàng mới)
 exports.createOrder = async (req, res, next) => {
   const { customerInfo, items, totalAmount, paymentMethod, userId, status, pickupTime, deliveryTime, shippingCarrier, couponCode, discountAmount } = req.body;
+
+  // Validate định dạng số điện thoại người nhận (Việt Nam 10 số)
+  const cleanPhone = String(customerInfo?.phone || '').replace(/[\s.-]/g, '');
+  const vnPhoneRegex = /^(0|\+84)(3|5|7|8|9)[0-9]{8}$/;
+  if (!cleanPhone || !vnPhoneRegex.test(cleanPhone)) {
+    return res.status(400).json({ message: 'Số điện thoại nhận hàng không hợp lệ. Vui lòng nhập số điện thoại Việt Nam gồm 10 chữ số (VD: 0905123456 hoặc +84905123456).' });
+  }
+
   const orderId = req.body.id ? String(req.body.id).trim() : `ORD-${Date.now().toString().slice(-6)}`;
 
   const newOrder = {
@@ -296,8 +306,9 @@ exports.createOrder = async (req, res, next) => {
 
     // 4. Nếu đơn hàng sử dụng mã giảm giá, tự động tăng số lượt đã sử dụng (usedCount) của coupon trong MongoDB
     if (newOrder.couponCode) {
+      const codeRegex = new RegExp(`^${newOrder.couponCode}$`, 'i');
       await Coupon.findOneAndUpdate(
-        { code: newOrder.couponCode },
+        { code: codeRegex },
         { $inc: { usedCount: 1 } },
         { new: true }
       );
@@ -305,25 +316,32 @@ exports.createOrder = async (req, res, next) => {
 
     // Tự động gửi thông báo hệ thống đến khách hàng và Quản trị viên về đơn hàng vừa tạo
     try {
-      // 1. Thông báo xác nhận đặt hàng thành công gửi tới khách hàng
-      createInternalNotification({
-        userId: created.userId || (req.user ? req.user.id : null),
-        title: `Đặt hàng thành công #${created.id}`,
-        message: `Đơn hàng #${created.id} trị giá ${Number(created.totalAmount || 0).toLocaleString('vi-VN')}đ đã được tiếp nhận và đang chờ shop xác nhận.`,
-        type: 'order',
-        link: '/orders',
-        metadata: { orderId: created.id, totalAmount: created.totalAmount }
-      });
+      // 1. Thông báo xác nhận đặt hàng thành công chỉ gửi đích danh tới tài khoản khách hàng nếu có userId
+      const targetCustomerUserId = created.userId || (req.user ? req.user.id : null);
+      if (targetCustomerUserId) {
+        await createInternalNotification({
+          userId: targetCustomerUserId,
+          title: `Đặt hàng thành công #${created.id}`,
+          message: `Đơn hàng #${created.id} trị giá ${Number(created.totalAmount || 0).toLocaleString('vi-VN')}đ đã được tiếp nhận và đang chờ shop xác nhận.`,
+          type: 'order',
+          link: '/orders',
+          metadata: { orderId: created.id, totalAmount: created.totalAmount }
+        });
+      }
 
-      // 2. Thông báo tự động gửi tới Quản trị viên/Nhân viên thông báo có đơn hàng mới cần xử lý
-      createInternalNotification({
-        userId: null,
-        title: `Có đơn hàng mới #${created.id}`,
-        message: `Khách hàng ${created.customerInfo?.fullName || 'Khách vãng lai'} vừa đặt đơn hàng #${created.id} (${Number(created.totalAmount || 0).toLocaleString('vi-VN')}đ). Vui lòng kiểm tra và xác nhận đơn.`,
-        type: 'order',
-        link: '/admin',
-        metadata: { orderId: created.id, totalAmount: created.totalAmount, forAdmin: true }
-      });
+      // 2. Thông báo tự động gửi đích danh tới các Quản trị viên/Nhân viên (role: admin, staff)
+      // Tuyệt đối không gửi userId: null để tránh rơi vào luồng phát sóng toàn sàn (broadcast) cho tất cả khách hàng
+      const adminUsers = await User.find({ role: { $in: ['admin', 'staff'] } }).select('id').lean();
+      for (const adm of adminUsers) {
+        await createInternalNotification({
+          userId: adm.id,
+          title: `Có đơn hàng mới #${created.id}`,
+          message: `Khách hàng ${created.customerInfo?.fullName || 'Khách vãng lai'} vừa đặt đơn hàng #${created.id} (${Number(created.totalAmount || 0).toLocaleString('vi-VN')}đ). Vui lòng kiểm tra và xác nhận đơn.`,
+          type: 'order',
+          link: '/admin',
+          metadata: { orderId: created.id, totalAmount: created.totalAmount, forAdmin: true }
+        });
+      }
     } catch (e) {
       // Bỏ qua lỗi thông báo để không gián đoạn kết quả trả về của đơn hàng
     }

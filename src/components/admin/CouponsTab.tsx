@@ -637,7 +637,7 @@ export default function CouponsTab() {
             <div>
               <h3 className="font-bold text-slate-900 text-base">Xác Nhận Xóa Voucher?</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Thao tác này sẽ xóa vĩnh viễn mã giảm giá khỏi hệ thống MongoDB. Khách hàng sẽ không thể nhập mã này nữa.
+                Thao tác này sẽ xóa vĩnh viễn mã giảm giá khỏi hệ thống. Khách hàng sẽ không thể nhập mã này nữa.
               </p>
             </div>
             <div className="flex space-x-2 pt-2">

@@ -74,21 +74,38 @@ import {
   ExternalLink
 } from "lucide-react";
 
-import AdminPanel from "./components/AdminPanel";
-import ProductDetailPage from "./components/ProductDetailPage";
-import CartPage from "./components/CartPage";
-import PaymentQRModal from "./components/PaymentQRModal";
-import PaymentSimulatorModal from "./components/PaymentSimulatorModal";
-import PaymentMethodSwitchModal, { PaymentMethodChoice } from "./components/PaymentMethodSwitchModal";
-import WishlistModal from "./components/WishlistModal";
-import MyOrdersPage, { OrderTabKey } from "./components/MyOrdersPage";
-import ProfilePage from "./components/ProfilePage";
-import InvoiceModal from "./components/InvoiceModal";
-import BlogPage from "./components/BlogPage";
+import type { PaymentMethodChoice } from "./components/PaymentMethodSwitchModal";
+import type { OrderTabKey } from "./components/MyOrdersPage";
 import { NotificationDropdown } from "./components/NotificationDropdown";
-import { NotificationsPage } from "./components/NotificationsPage";
 import { NotificationItem } from "./types/notification";
 import { SearchableSelect } from "./components/SearchableSelect";
+
+// URL ảnh bìa sách dự phòng toàn cục
+export const DEFAULT_BOOK_COVER = "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80";
+
+// Tối ưu hóa hiệu năng: Tách gói bundle với React.lazy() cho các trang & modal nặng
+const AdminPanel = React.lazy(() => import("./components/AdminPanel"));
+const ProductDetailPage = React.lazy(() => import("./components/ProductDetailPage"));
+const CartPage = React.lazy(() => import("./components/CartPage"));
+const MyOrdersPage = React.lazy(() => import("./components/MyOrdersPage"));
+const ProfilePage = React.lazy(() => import("./components/ProfilePage"));
+const NotificationsPage = React.lazy(() =>
+  import("./components/NotificationsPage").then((m) => ({ default: m.NotificationsPage }))
+);
+const PaymentQRModal = React.lazy(() => import("./components/PaymentQRModal"));
+const PaymentSimulatorModal = React.lazy(() => import("./components/PaymentSimulatorModal"));
+const PaymentMethodSwitchModal = React.lazy(() => import("./components/PaymentMethodSwitchModal"));
+const InvoiceModal = React.lazy(() => import("./components/InvoiceModal"));
+
+// Loading spinner fallback cho React.Suspense
+const SuspenseFallback: React.FC = () => (
+  <div className="flex items-center justify-center min-h-[350px] w-full py-12">
+    <div className="flex flex-col items-center gap-3 text-slate-500">
+      <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <span className="text-xs font-semibold">Đang tải nội dung...</span>
+    </div>
+  </div>
+);
 
 interface CartItem {
   product: Product;
@@ -145,12 +162,17 @@ export interface OrderRecord {
   reviewComment?: string;
   reviewImage?: string;
   reviewedAt?: string;
+  couponCode?: string;
+  discountAmount?: number;
+  total?: number;
   // Thời gian khách hàng xác nhận đã nhận hàng
   receivedAt?: string;
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<"products" | "about" | "contact" | "admin" | "cart" | "orders" | "profile" | "notifications">("products");
+  const [activeTab, setActiveTab] = useState<
+    "products" | "about" | "contact" | "terms" | "privacy" | "admin" | "cart" | "orders" | "profile" | "notifications" | "not_found"
+  >("products");
   const [products, setProducts] = useState<Product[]>(() => applyRatingBalancing(INITIAL_BOOKS));
 
   // Điểm sao trung bình toàn hệ thống được cân bằng chuẩn xác 4.9/5
@@ -231,10 +253,12 @@ export default function App() {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   // Tab được chọn trong trang Đơn Hàng (Chờ xác nhận, Chờ lấy hàng, Chờ giao hàng, Đánh giá, all)
   const [ordersTabSelection, setOrdersTabSelection] = useState<OrderTabKey>("all");
+  const [isLoadingOrders, setIsLoadingOrders] = useState<boolean>(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
 
   // Hàm làm mới danh sách đơn hàng từ máy chủ MongoDB và đồng bộ thời gian thực
   const refreshOrders = useCallback(async () => {
+    setIsLoadingOrders(true);
     try {
       const res = await api.getOrders({ page: 1, limit: 20 });
       if (res && res.source === "mongodb" && Array.isArray(res.data) && res.data.length > 0) {
@@ -342,7 +366,7 @@ export default function App() {
   const [adminShowPassword, setAdminShowPassword] = useState<boolean>(false);
   const [adminLoginError, setAdminLoginError] = useState<string | null>(null);
 
-  // Sync URL with activeTab & Product Detail (/admin and /product?id=...)
+  // Đồng bộ URL với activeTab & Chi tiết sản phẩm (/admin, /cart, /orders, /profile, /notifications, /about, /contact, /terms, /privacy, /product?id=...)
   useEffect(() => {
     const handleUrlSync = () => {
       const path = window.location.pathname;
@@ -364,8 +388,19 @@ export default function App() {
       } else if (path === "/notifications" || path.startsWith("/notifications")) {
         setActiveTab("notifications");
         setSelectedProduct(null);
+      } else if (path === "/about" || path.startsWith("/about")) {
+        setActiveTab("about");
+        setSelectedProduct(null);
+      } else if (path === "/contact" || path.startsWith("/contact")) {
+        setActiveTab("contact");
+        setSelectedProduct(null);
+      } else if (path === "/terms" || path.startsWith("/terms")) {
+        setActiveTab("terms");
+        setSelectedProduct(null);
+      } else if (path === "/privacy" || path.startsWith("/privacy")) {
+        setActiveTab("privacy");
+        setSelectedProduct(null);
       } else if (path === "/blog" || path.startsWith("/blog")) {
-        // Góc đọc sách đã được loại bỏ, tự động điều hướng về trang sản phẩm
         setActiveTab("products");
         setSelectedProduct(null);
       } else if (prodId || path.startsWith("/product")) {
@@ -374,7 +409,12 @@ export default function App() {
           const found = products.find((p) => p.id === prodId);
           if (found) setSelectedProduct(found);
         }
+      } else if (path === "/" || path === "") {
+        setActiveTab("products");
+        setSelectedProduct(null);
       } else {
+        // Đường dẫn không tồn tại: hiển thị trang 404 thân thiện
+        setActiveTab("not_found");
         setSelectedProduct(null);
       }
     };
@@ -384,7 +424,40 @@ export default function App() {
     return () => window.removeEventListener("popstate", handleUrlSync);
   }, [products]);
 
-  const switchTab = (tab: "products" | "about" | "contact" | "admin" | "cart" | "orders" | "profile" | "notifications") => {
+  // Lắng nghe phím Escape toàn cục để đóng các modal và popover đang mở
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsAuthModalOpen(false);
+        setIsPaymentQROpen(false);
+        setIsPaymentSimulatorOpen(false);
+        setSwitchMethodOrder(null);
+        setSelectedInvoiceOrder(null);
+        setIsNotificationOpen(false);
+        setIsUserMenuOpen(false);
+        setIsMobileNavOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  // Đóng chéo và đóng khi click ra ngoài cho popovers thông báo và tài khoản
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest("[data-popover]")) {
+        setIsNotificationOpen(false);
+        setIsUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const switchTab = (
+    tab: "products" | "about" | "contact" | "terms" | "privacy" | "admin" | "cart" | "orders" | "profile" | "notifications" | "not_found"
+  ) => {
     setActiveTab(tab);
     setSelectedProduct(null);
     setIsUserMenuOpen(false);
@@ -411,7 +484,23 @@ export default function App() {
       if (window.location.pathname !== "/notifications") {
         window.history.pushState({}, "", "/notifications");
       }
-    } else {
+    } else if (tab === "about") {
+      if (window.location.pathname !== "/about") {
+        window.history.pushState({}, "", "/about");
+      }
+    } else if (tab === "contact") {
+      if (window.location.pathname !== "/contact") {
+        window.history.pushState({}, "", "/contact");
+      }
+    } else if (tab === "terms") {
+      if (window.location.pathname !== "/terms") {
+        window.history.pushState({}, "", "/terms");
+      }
+    } else if (tab === "privacy") {
+      if (window.location.pathname !== "/privacy") {
+        window.history.pushState({}, "", "/privacy");
+      }
+    } else if (tab === "products") {
       if (window.location.pathname !== "/" || window.location.search) {
         window.history.pushState({}, "", "/");
       }
@@ -677,17 +766,6 @@ export default function App() {
       // ignore
     }
 
-    // Tự động đồng bộ toàn bộ danh sách sách từ Backend REST API (MongoDB)
-    api.getProducts({ page: 1, limit: 200 }).then((res) => {
-      if (res && res.data) {
-        setProducts(applyRatingBalancing(res.data));
-        if (typeof res.totalAllCount === "number" && res.totalAllCount > 0) {
-          setTotalStoreProducts(res.totalAllCount);
-        } else if (typeof res.count === "number" && res.count > 0) {
-          setTotalStoreProducts(res.count);
-        }
-      }
-    });
 
     // Tự động tải danh sách Tác giả và NXB thực tế từ database MongoDB
     api.getFilterOptions().then((filterRes) => {
@@ -835,19 +913,11 @@ export default function App() {
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("focus", handleVisibilityOrFocus);
 
-    // Smart Polling mỗi 3.5 giây khi tab đang mở để bắt ngay thay đổi từ Admin trên thiết bị khác
-    const pollTimer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        refreshOrders();
-      }
-    }, 3500);
-
     return () => {
       channel?.close();
       window.removeEventListener("storage", handleStorageChange);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
-      clearInterval(pollTimer);
     };
   }, [refreshOrders]);
 
@@ -922,19 +992,11 @@ export default function App() {
     };
     window.addEventListener("bookstore_notifications_sync", handleLocalNotificationSync);
 
-    // 3. Polling ngầm mỗi 8 giây khi tab đang hiển thị để cập nhật tự động không cần F5
-    const pollTimer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        fetchNotifications();
-      }
-    }, 8000);
-
     return () => {
       if (channel) {
         channel.close();
       }
       window.removeEventListener("bookstore_notifications_sync", handleLocalNotificationSync);
-      clearInterval(pollTimer);
     };
   }, [currentUser]);
 
@@ -1751,6 +1813,10 @@ export default function App() {
       });
       if (res && res.data) {
         setStoreProducts(res.data);
+        // Đồng bộ danh sách sản phẩm chung khi tải trang ban đầu mà không cần gọi trùng limit 200
+        if (products.length === 0 || products === INITIAL_BOOKS) {
+          setProducts(applyRatingBalancing(res.data));
+        }
         const count = res.count ?? res.totalAllCount ?? res.data.length;
         const totalP = res.totalPages || Math.ceil(count / limit) || 1;
         setTotalStoreProducts(count);
@@ -1761,17 +1827,14 @@ export default function App() {
           count,
           totalPages: totalP
         });
-
-        // Tự động tải trước trang tiếp theo và trang trước đó ngầm (0ms khi người dùng chuyển trang)
-        if (page < totalP) {
-          setTimeout(() => prefetchStorePage(page + 1), 60);
-        }
-        if (page > 1) {
-          setTimeout(() => prefetchStorePage(page - 1), 120);
-        }
       }
     } catch (err) {
       console.error("Lỗi khi tải sản phẩm phân trang cửa hàng:", err);
+      // Khi có lỗi từ server, đánh dấu đã load và gán rỗng để không âm thầm fallback về 35 sách mẫu
+      setHasFetchedStoreProducts(true);
+      setStoreProducts([]);
+      setTotalStoreProducts(0);
+      setTotalStorePages(1);
     } finally {
       setIsLoadingStoreProducts(false);
     }
@@ -1781,9 +1844,11 @@ export default function App() {
     fetchStoreProducts(currentPage, itemsPerPage);
   }, [currentPage, itemsPerPage, selectedCategory, debouncedStoreSearch, selectedPriceRange, selectedAuthor, selectedPublisher, selectedMinRating, sortBy, onlyInStock]);
 
-  const displayStoreProducts = hasFetchedStoreProducts ? storeProducts : paginatedProducts;
-  const displayTotalStoreProducts = hasFetchedStoreProducts ? totalStoreProducts : filteredProducts.length;
-  const displayTotalStorePages = hasFetchedStoreProducts ? totalStorePages : totalPages;
+  // Khi có bộ lọc hoặc tìm kiếm hoặc đã nạp từ server, hiển thị kết quả máy chủ (kể cả 0 cuốn)
+  const isStoreFilterActive = Boolean(debouncedStoreSearch || selectedCategory !== "Tất cả" || selectedPriceRange !== "all" || selectedAuthor !== "all" || selectedPublisher !== "all" || selectedMinRating > 0 || onlyInStock);
+  const displayStoreProducts = isStoreFilterActive || hasFetchedStoreProducts ? storeProducts : paginatedProducts;
+  const displayTotalStoreProducts = isStoreFilterActive || hasFetchedStoreProducts ? totalStoreProducts : filteredProducts.length;
+  const displayTotalStorePages = isStoreFilterActive || hasFetchedStoreProducts ? totalStorePages : totalPages;
 
   // Đảm bảo trang hiện tại không vượt quá tổng số trang hiển thị của Cửa Hàng (10.549 cuốn MongoDB)
   useEffect(() => {
@@ -1804,9 +1869,23 @@ export default function App() {
     (sum, item) => sum + item.product.price * item.quantity,
     0
   );
-  const discountAmount = subtotal * appliedDiscount;
-  // Miễn phí vận chuyển toàn quốc cho đơn sách từ 250.000₫
-  const shippingFee = subtotal >= 250000 || subtotal === 0 ? 0 : 30000;
+  // Tính toán số tiền giảm giá chính xác có áp trần maxDiscount cho mã phần trăm (%)
+  let calculatedDiscount = 0;
+  if (appliedCouponCode) {
+    if (appliedCouponType === "percent") {
+      calculatedDiscount = (subtotal * (appliedCouponValue || (appliedDiscount * 100))) / 100;
+      if (appliedCouponMaxDiscount && appliedCouponMaxDiscount > 0 && calculatedDiscount > appliedCouponMaxDiscount) {
+        calculatedDiscount = appliedCouponMaxDiscount;
+      }
+    } else {
+      calculatedDiscount = Math.min(subtotal, appliedCouponValue || appliedDiscountAmount);
+    }
+  }
+  const discountAmount = appliedCouponCode ? Math.round(calculatedDiscount) : 0;
+
+  // Chính sách Freeship: Toàn bộ đơn hàng áp dụng phí chuẩn 30.000₫ trừ khi người dùng áp mã voucher FREESHIP
+  const isFreeshipApplied = appliedCouponCode === "FREESHIP";
+  const shippingFee = subtotal === 0 ? 0 : (isFreeshipApplied ? 0 : 30000);
   const finalTotal = Math.max(0, subtotal - discountAmount + shippingFee);
 
   // Tự động kiểm tra và thu hồi mã giảm giá nếu số lượng/mặt hàng giảm khiến subtotal < minOrderValue
@@ -1870,12 +1949,22 @@ export default function App() {
       showToast("Vui lòng điền đầy đủ họ tên, số điện thoại và địa chỉ giao hàng!");
       return;
     }
+    const cleanPhone = customerInfo.phone.replace(/[\s.-]/g, "");
+    const vnPhoneRegex = /^(0|\+84)(3|5|7|8|9)[0-9]{8}$/;
+    if (!vnPhoneRegex.test(cleanPhone)) {
+      showToast("Số điện thoại nhận hàng không hợp lệ (cần 10 chữ số, VD: 0905123456)!");
+      return;
+    }
     const generatedId = "DB-" + Math.floor(100000 + Math.random() * 900000);
     setCurrentOrderId(generatedId);
 
     // Ghi nhận chính xác số tiền cần thanh toán cho các sản phẩm đã tick chọn
     const orderTotalToPay = finalTotal;
     setPaymentOrderTotal(orderTotalToPay);
+
+    // Ghi nhận mã giảm giá và số tiền giảm thực tế vào đơn hàng
+    const finalCouponCode = appliedCouponCode ? appliedCouponCode : undefined;
+    const finalDiscountAmt = discountAmount > 0 ? discountAmount : (appliedDiscountAmount || 0);
 
     const newOrder: OrderRecord = {
       id: generatedId,
@@ -1887,6 +1976,8 @@ export default function App() {
       customerInfo: { ...customerInfo },
       userId: currentUser.id,
       userEmail: currentUser.email,
+      couponCode: finalCouponCode,
+      discountAmount: finalDiscountAmt,
       isPaid: false,
       isReviewed: false,
     };
@@ -1899,23 +1990,7 @@ export default function App() {
       // ignore
     }
 
-    // Phát tín hiệu Real-time BroadcastChannel sang tab Admin và các tab khác (cập nhật 0ms)
-    try {
-      const channel = new BroadcastChannel("bookstore_orders_sync");
-      channel.postMessage({
-        type: "ORDER_CREATED",
-        newOrder,
-        orders: updatedOrders,
-      });
-      channel.close();
-    } catch {
-      // ignore
-    }
-
     // Gửi đơn hàng chỉ gồm các sản phẩm đã tick lên Backend / MongoDB
-    const finalCouponCode = appliedDiscount > 0 && appliedCouponCode ? appliedCouponCode : undefined;
-    const finalDiscountAmt = appliedDiscount > 0 ? appliedDiscountAmount : 0;
-
     api.createOrder({
       id: generatedId,
       customerInfo: { ...customerInfo },
@@ -1928,7 +2003,7 @@ export default function App() {
     })
       .then(() => {
         fetchNotifications();
-        // Phát lại tín hiệu đồng bộ sau khi MongoDB đã lưu đơn hàng thành công
+        // Phát tín hiệu Real-time BroadcastChannel sang tab Admin SAU KHI MongoDB đã lưu và tăng usedCount
         try {
           const channel = new BroadcastChannel("bookstore_orders_sync");
           channel.postMessage({
@@ -1941,7 +2016,9 @@ export default function App() {
           // ignore
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        console.error("Lỗi khi đồng bộ đơn hàng lên MongoDB:", err);
+      });
 
     // Xóa khỏi giỏ hàng CHỈ các sản phẩm đã được tick mua, GIỮ LẠI các sản phẩm chưa tick mua
     setCart((prev) => {
@@ -2425,7 +2502,7 @@ export default function App() {
               </div>
               <h2 className="text-xl font-black text-slate-900">BookStore Admin Console</h2>
               <p className="text-xs text-slate-500">
-                Đăng nhập tài khoản Quản trị viên hoặc Nhân viên để xác thực JWT và xem dữ liệu từ MongoDB.
+                Đăng nhập tài khoản Quản trị viên hoặc Nhân viên để truy cập bảng điều khiển hệ thống.
               </p>
             </div>
 
@@ -2446,7 +2523,7 @@ export default function App() {
                   required
                   value={adminUsername}
                   onChange={(e) => setAdminUsername(e.target.value)}
-                  placeholder="admin@bookstore.vn hoặc staff@bookstore.vn"
+                  placeholder="Nhập email hoặc tên tài khoản"
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -2490,7 +2567,7 @@ export default function App() {
                 <ArrowRight className="w-3.5 h-3.5 rotate-180" />
                 <span>Về Cửa Hàng</span>
               </button>
-              <span className="font-mono text-slate-500">JWT Protected &bull; /admin</span>
+              <span className="font-mono text-slate-500">Bảo Mật Nội Bộ &bull; /admin</span>
             </div>
           </div>
         </div>
@@ -2507,78 +2584,56 @@ export default function App() {
           </div>
         )}
 
-        {/* Giao diện Trang Quản Trị Độc Lập (Đã bỏ màn hình đăng nhập theo yêu cầu) */}
+        {/* Giao diện Trang Quản Trị Độc Lập */}
         <div className="min-h-screen flex flex-col justify-between">
 
-            {/* Header riêng của Admin */}
+            {/* Header riêng của Admin - Co giãn chống tràn mép trên mobile 375x812 */}
+            <header className="bg-slate-900 text-white px-3.5 sm:px-6 py-3 sm:py-4 shadow-md sticky top-0 z-40 flex items-center justify-between border-b border-slate-800 gap-2">
 
-            <header className="bg-slate-900 text-white px-6 py-4 shadow-md sticky top-0 z-40 flex items-center justify-between border-b border-slate-800">
-
-              <div className="flex items-center space-x-3">
-
-                <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-xl shadow-md">
-
+              <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-lg sm:text-xl shadow-md shrink-0">
                   B
-
                 </div>
-
-                <div>
-
-                  <h1 className="text-base sm:text-lg font-black tracking-tight leading-tight flex items-center space-x-2.5">
-                    <span>BookStore Admin Console</span>
-                    <span className="text-xs font-semibold text-blue-400 uppercase tracking-wider">
-                      &bull; Hệ Thống Quản Trị Nhà Sách
+                <div className="min-w-0">
+                  <h1 className="text-sm sm:text-lg font-black tracking-tight leading-tight flex items-center space-x-1.5 sm:space-x-2.5 truncate">
+                    <span>BookStore Admin</span>
+                    <span className="hidden md:inline text-xs font-semibold text-blue-400 uppercase tracking-wider">
+                      &bull; Quản Trị Nhà Sách
                     </span>
                   </h1>
-                  <p className="text-sm text-slate-300 font-medium mt-0.5">Trang quản trị nội bộ nhà sách &bull; /admin</p>
-
+                  <p className="hidden sm:block text-xs text-slate-300 font-medium mt-0.5 truncate">Trang quản trị nội bộ nhà sách &bull; /admin</p>
                 </div>
-
               </div>
 
-
-
-              <div className="flex items-center space-x-3">
-
+              <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
                 <button
-
+                  type="button"
                   onClick={() => switchTab("products")}
-
-                  className="flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 px-4 py-2 rounded-xl text-xs font-bold transition-colors"
-
+                  className="flex items-center space-x-1 sm:space-x-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                  title="Quay lại giao diện cửa hàng"
                 >
-
-                  <ArrowRight className="w-3.5 h-3.5 rotate-180" />
-
-                  <span>Về Cửa Hàng</span>
-
+                  <ArrowRight className="w-3.5 h-3.5 rotate-180 shrink-0" />
+                  <span className="hidden sm:inline">Về Cửa Hàng</span>
+                  <span className="sm:hidden">Cửa hàng</span>
                 </button>
 
                 <button
-
+                  type="button"
                   onClick={handleAdminLogout}
-
-                  className="flex items-center space-x-1.5 bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-4 py-2 rounded-xl text-xs font-bold transition-colors"
-
+                  className="flex items-center space-x-1 sm:space-x-1.5 bg-red-600/20 hover:bg-red-600/30 text-red-400 border border-red-500/30 px-2.5 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap"
+                  title="Đăng xuất khỏi tài khoản quản trị"
                 >
-
-                  <LogOut className="w-3.5 h-3.5" />
-
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
                   <span>Đăng xuất</span>
-
                 </button>
-
               </div>
 
             </header>
 
-
-
-            {/* Nội dung AdminPanel */}
-
-            <main className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8 flex-1">
-
-              <AdminPanel
+            {/* Nội dung AdminPanel với React.Suspense */}
+            <main className="max-w-7xl mx-auto w-full px-3 sm:px-6 lg:px-8 py-6 sm:py-8 flex-1">
+              <React.Suspense fallback={<SuspenseFallback />}>
+                <AdminPanel
 
                 products={products}
 
@@ -2613,6 +2668,7 @@ export default function App() {
                 onResetDefaultUsers={handleResetDefaultUsers}
 
               />
+              </React.Suspense>
 
             </main>
 
@@ -2643,30 +2699,34 @@ export default function App() {
         )}
 
           {/* Main Header / Store Navigation - Dính mượt mà trên cùng (Sticky Top-0) */}
-          <header className="bg-white/95 backdrop-blur-md rounded-2xl p-3 sm:p-3.5 border border-slate-200/90 shadow-md shadow-slate-200/50 sticky top-0 z-40 transition-all">
-            <div className="flex items-center justify-between gap-3">
+          <header className="bg-white/95 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 border border-slate-200/90 shadow-md shadow-slate-200/50 sticky top-0 z-40 transition-all">
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
               {/* Logo Thương Hiệu BookStore */}
               <div
                 onClick={() => switchTab("products")}
-                className="flex items-center space-x-3 cursor-pointer group shrink-0"
+                className="flex items-center space-x-2 sm:space-x-3 cursor-pointer group shrink-0"
               >
-                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-blue-600 flex items-center justify-center text-white shadow-sm transition-transform shrink-0">
+                <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-blue-600 flex items-center justify-center text-white shadow-sm transition-transform shrink-0">
                   <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                 </div>
                 <div>
-                  <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-none">
+                  <h1 className="text-lg sm:text-2xl font-black text-slate-900 tracking-tight leading-none">
                     <span className="text-blue-600">Book</span><span>Store</span>
                   </h1>
-                  <p className="text-xs text-slate-500 font-medium leading-none mt-0.5">
+                  <p className="hidden sm:block text-xs text-slate-500 font-medium leading-none mt-0.5">
                     Nhà Sách Tri Thức
                   </p>
                 </div>
               </div>
 
-              {/* Thanh Điều Hướng Desktop (Bảo đảm không bị xuống dòng chữ) */}
+              {/* Thanh Điều Hướng Desktop (Dùng thẻ <a> ngữ nghĩa SEO & a11y) */}
               <nav className="hidden lg:flex items-center space-x-1 bg-slate-100/90 p-1.5 rounded-2xl border border-slate-200/60 text-xs font-bold shrink-0">
-                <button
-                  onClick={() => switchTab("products")}
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchTab("products");
+                  }}
                   className={`px-3 py-2 rounded-xl transition-all whitespace-nowrap flex items-center space-x-1.5 ${
                     activeTab === "products"
                       ? "bg-white text-blue-700 shadow-sm shadow-slate-200"
@@ -2675,11 +2735,15 @@ export default function App() {
                 >
                   <span>📚</span>
                   <span>Sản Phẩm</span>
-                </button>
+                </a>
 
                 {/* Nút Đơn Hàng Của Tôi TRỰC TIẾP TRÊN THANH MENU */}
-                <button
-                  onClick={() => switchTab("orders")}
+                <a
+                  href="/orders"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchTab("orders");
+                  }}
                   className={`px-3 py-2 rounded-xl transition-all whitespace-nowrap flex items-center space-x-1.5 ${
                     activeTab === "orders"
                       ? "bg-white text-blue-700 shadow-sm shadow-slate-200"
@@ -2699,10 +2763,14 @@ export default function App() {
                       {userScopedOrders.length}
                     </span>
                   )}
-                </button>
+                </a>
 
-                <button
-                  onClick={() => switchTab("about")}
+                <a
+                  href="/about"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchTab("about");
+                  }}
                   className={`px-3 py-2 rounded-xl transition-all whitespace-nowrap flex items-center space-x-1.5 ${
                     activeTab === "about"
                       ? "bg-white text-blue-700 shadow-sm shadow-slate-200"
@@ -2711,10 +2779,14 @@ export default function App() {
                 >
                   <span>🏛️</span>
                   <span>Giới Thiệu</span>
-                </button>
+                </a>
 
-                <button
-                  onClick={() => switchTab("contact")}
+                <a
+                  href="/contact"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchTab("contact");
+                  }}
                   className={`px-3 py-2 rounded-xl transition-all whitespace-nowrap flex items-center space-x-1.5 ${
                     activeTab === "contact"
                       ? "bg-white text-blue-700 shadow-sm shadow-slate-200"
@@ -2723,20 +2795,28 @@ export default function App() {
                 >
                   <span>📞</span>
                   <span>Liên Hệ</span>
-                </button>
+                </a>
               </nav>
 
               {/* Khối Tiện Ích Khách Hàng (Giỏ Hàng, Tài Khoản) - Gọn gàng và thoáng đãng */}
-              <div className="flex items-center space-x-2 shrink-0">
+              <div className="flex items-center space-x-1 sm:space-x-2 shrink-0">
                 {/* Nút Giỏ Hàng */}
-                <button
-                  onClick={() => switchTab("cart")}
-                  className={`relative flex items-center space-x-1.5 px-3 sm:px-3.5 py-2 rounded-xl font-bold text-xs shadow-md transition-all whitespace-nowrap shrink-0 hover:scale-[1.02] ${
+                <a
+                  href="/cart"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setIsNotificationOpen(false);
+                    setIsUserMenuOpen(false);
+                    setIsMobileNavOpen(false);
+                    switchTab("cart");
+                  }}
+                  className={`relative flex items-center space-x-1 sm:space-x-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl font-bold text-xs shadow-md transition-all whitespace-nowrap shrink-0 hover:scale-[1.02] ${
                     activeTab === "cart"
                       ? "bg-slate-900 text-white shadow-slate-900/20"
                       : "bg-blue-600 hover:bg-blue-700 text-white"
                   }`}
                   title="Xem giỏ hàng"
+                  aria-label={`Giỏ hàng có ${totalItemsCount} sản phẩm`}
                 >
                   <ShoppingCart className="w-4 h-4 shrink-0" />
                   <span className="hidden sm:inline">Giỏ hàng</span>
@@ -2749,18 +2829,23 @@ export default function App() {
                   >
                     {totalItemsCount}
                   </span>
-                </button>
+                </a>
 
                 {/* Nút Chuông Thông Báo */}
-                <div className="relative">
+                <div className="relative" data-popover>
                   <button
-                    onClick={() => setIsNotificationOpen(!isNotificationOpen)}
-                    className={`relative p-2 sm:px-2.5 sm:py-2 rounded-xl font-bold text-xs transition-all flex items-center space-x-1 shrink-0 hover:scale-[1.02] border ${
+                    onClick={() => {
+                      setIsNotificationOpen((prev) => !prev);
+                      setIsUserMenuOpen(false);
+                      setIsMobileNavOpen(false);
+                    }}
+                    className={`relative p-1.5 sm:px-2.5 sm:py-2 rounded-xl font-bold text-xs transition-all flex items-center space-x-1 shrink-0 hover:scale-[1.02] border ${
                       isNotificationOpen || activeTab === "notifications"
                         ? "bg-blue-50 text-blue-700 border-blue-300 shadow-sm"
                         : "bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200"
                     }`}
                     title="Thông báo"
+                    aria-label="Thông báo người dùng"
                   >
                     <Bell className="w-4 h-4 shrink-0" />
                     {unreadNotificationsCount > 0 && (
@@ -2776,6 +2861,7 @@ export default function App() {
                     onClose={() => setIsNotificationOpen(false)}
                     notifications={notifications}
                     unreadCount={unreadNotificationsCount}
+                    currentUser={currentUser}
                     onMarkAsRead={handleMarkNotificationAsRead}
                     onMarkAllAsRead={handleMarkAllNotificationsAsRead}
                     onSelectNotification={(item) => {
@@ -2797,18 +2883,26 @@ export default function App() {
 
                 {/* Khối Tài Khoản User */}
                 {currentUser ? (
-                  <div className="relative">
+                  <div className="relative" data-popover>
                     <button
-                      onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                      className="flex items-center space-x-2 bg-slate-100 hover:bg-slate-200 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 border border-slate-200 shadow-xs"
+                      onClick={() => {
+                        setIsUserMenuOpen((prev) => !prev);
+                        setIsNotificationOpen(false);
+                        setIsMobileNavOpen(false);
+                      }}
+                      className="flex items-center space-x-1.5 sm:space-x-2 bg-slate-100 hover:bg-slate-200 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-bold text-slate-800 transition-colors whitespace-nowrap shrink-0 border border-slate-200 shadow-xs"
                       title={currentUser.name}
+                      aria-label="Tài khoản cá nhân"
                     >
                       <img
-                        src={currentUser.avatarUrl || "/default-avatar.png"}
+                        src={currentUser.avatarUrl || DEFAULT_AVATAR}
                         alt={currentUser.name}
-                        className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = DEFAULT_AVATAR;
+                        }}
+                        className="w-6 h-6 sm:w-7 sm:h-7 rounded-full object-cover border border-slate-200 shrink-0"
                       />
-                      <span className="hidden sm:inline max-w-[130px] xl:max-w-[170px] truncate">
+                      <span className="hidden sm:inline max-w-[110px] xl:max-w-[160px] truncate">
                         {currentUser.role === "admin" ? "Quản Trị Viên" : currentUser.name}
                       </span>
                       {currentUser.role === "admin" && (
@@ -2824,8 +2918,11 @@ export default function App() {
                       <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-md border border-slate-200 p-2 z-50 animate-in fade-in zoom-in-95">
                         <div className="px-3 py-2 border-b border-slate-100 flex items-center space-x-2.5">
                           <img
-                            src={currentUser.avatarUrl || "/default-avatar.png"}
+                            src={currentUser.avatarUrl || DEFAULT_AVATAR}
                             alt={currentUser.name}
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = DEFAULT_AVATAR;
+                            }}
                             className="w-9 h-9 rounded-full object-cover border border-slate-200 shrink-0"
                           />
                           <div className="overflow-hidden">
@@ -2921,13 +3018,14 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="flex items-center space-x-1.5 shrink-0">
+                  <div className="flex items-center space-x-1 sm:space-x-1.5 shrink-0">
                     <button
                       onClick={() => {
                         setAuthTab("login");
                         setIsAuthModalOpen(true);
                       }}
-                      className="flex items-center space-x-1.5 px-3 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+                      className="flex items-center space-x-1 sm:space-x-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+                      aria-label="Đăng nhập tài khoản"
                     >
                       <LogIn className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Đăng nhập</span>
@@ -2938,6 +3036,7 @@ export default function App() {
                         setIsAuthModalOpen(true);
                       }}
                       className="hidden md:flex items-center space-x-1.5 px-3 py-2 text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors whitespace-nowrap"
+                      aria-label="Đăng ký tài khoản mới"
                     >
                       <UserPlus className="w-3.5 h-3.5" />
                       <span>Đăng ký</span>
@@ -2948,8 +3047,9 @@ export default function App() {
                 {/* Nút Hamburger bật/tắt Menu Mobile */}
                 <button
                   onClick={() => setIsMobileNavOpen(!isMobileNavOpen)}
-                  className="lg:hidden p-2 text-slate-700 hover:bg-slate-100 rounded-xl transition-colors shrink-0"
+                  className="lg:hidden p-1.5 sm:p-2 text-slate-700 hover:bg-slate-100 rounded-xl transition-colors shrink-0"
                   title="Mở menu điều hướng"
+                  aria-label="Mở menu điều hướng mobile"
                 >
                   {isMobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
                 </button>
@@ -3063,6 +3163,30 @@ export default function App() {
                   <span>📞</span>
                   <span>Liên Hệ &amp; Hỗ Trợ Độc Giả</span>
                 </button>
+
+                <button
+                  onClick={() => switchTab("terms")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all ${
+                    activeTab === "terms"
+                      ? "bg-blue-50 text-blue-700"
+                      : "text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <span>📜</span>
+                  <span>Điều Khoản Sử Dụng</span>
+                </button>
+
+                <button
+                  onClick={() => switchTab("privacy")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-bold text-left flex items-center space-x-2 transition-all ${
+                    activeTab === "privacy"
+                      ? "bg-blue-50 text-blue-700"
+                      : "text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <span>🔒</span>
+                  <span>Chính Sách Bảo Mật</span>
+                </button>
               </div>
             )}
           </header>
@@ -3070,18 +3194,20 @@ export default function App() {
         {/* TAB 1: SẢN PHẨM (PRODUCTS) */}
         {activeTab === "products" && (
           selectedProduct ? (
-            <ProductDetailPage
-              product={selectedProduct}
-              allProducts={products}
-              onAddToCart={addToCart}
-              onBuyNow={handleBuyNow}
-              onBack={handleBackToProducts}
-              onSelectRelatedProduct={handleSelectProduct}
-              onToggleWishlist={handleToggleWishlist}
-              isWishlisted={wishlist.some((w) => w.id === selectedProduct?.id)}
-              currentUser={currentUser}
-              userOrders={userScopedOrders}
-            />
+            <React.Suspense fallback={<SuspenseFallback />}>
+              <ProductDetailPage
+                product={selectedProduct}
+                allProducts={products}
+                onAddToCart={addToCart}
+                onBuyNow={handleBuyNow}
+                onBack={handleBackToProducts}
+                onSelectRelatedProduct={handleSelectProduct}
+                onToggleWishlist={handleToggleWishlist}
+                isWishlisted={wishlist.some((w) => w.id === selectedProduct?.id)}
+                currentUser={currentUser}
+                userOrders={userScopedOrders}
+              />
+            </React.Suspense>
           ) : (
             <div className="space-y-8 animate-in fade-in duration-200">
             {/* Hero Banner 2 Cột Hiện Đại Với Mockup Sách 3D */}
@@ -3116,7 +3242,7 @@ export default function App() {
                     <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/15 text-xs text-slate-200">
                       <Tag className="w-4 h-4 text-amber-300 shrink-0" />
                       <span>
-                        Mã giảm 10%: <strong className="text-white font-mono font-bold tracking-wide">BOOKWORM10</strong> / <strong className="text-white font-mono font-bold tracking-wide">DEVOPS10</strong>
+                        Mã ưu đãi: <strong className="text-white font-mono font-bold tracking-wide">FREESHIP</strong> (Mọi đơn) / <strong className="text-white font-mono font-bold tracking-wide">BOOKWORM10</strong> (-10%)
                       </span>
                     </div>
                   </div>
@@ -3137,7 +3263,7 @@ export default function App() {
                     </div>
                     <div className="flex items-center space-x-2">
                       <Truck className="w-3.5 h-3.5 text-amber-400" />
-                      <span className="font-bold text-white">Freeship</span> <span>Đơn từ 250k</span>
+                      <span className="font-bold text-white">Mã FREESHIP</span> <span>Mọi Đơn Hàng</span>
                     </div>
                   </div>
                 </div>
@@ -3149,6 +3275,9 @@ export default function App() {
                     <img
                       src="https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=600&auto=format&fit=crop&q=80"
                       alt="Đắc Nhân Tâm"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                      }}
                       className="w-full h-full object-cover group-hover/bk1:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/40 via-black/10 to-transparent pointer-events-none" />
@@ -3159,6 +3288,9 @@ export default function App() {
                     <img
                       src="https://images.unsplash.com/photo-1512820790803-83ca734da794?w=600&auto=format&fit=crop&q=80"
                       alt="Cây Cam Ngọt Của Tôi"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                      }}
                       className="w-full h-full object-cover group-hover/bk2:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-y-0 left-0 w-3 bg-gradient-to-r from-black/40 via-black/10 to-transparent pointer-events-none" />
@@ -3169,6 +3301,9 @@ export default function App() {
                     <img
                       src="https://images.unsplash.com/photo-1543002588-bfa74002ed7e?w=600&auto=format&fit=crop&q=80"
                       alt="Nhà Giả Kim"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).src = DEFAULT_BOOK_COVER;
+                      }}
                       className="w-full h-full object-cover group-hover/bk3:scale-105 transition-transform duration-300"
                     />
                     {/* Hiệu ứng gáy sách 3D */}
@@ -3182,15 +3317,15 @@ export default function App() {
               </div>
             </section>
 
-            {/* Value Proposition Features */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Value Proposition Features - Bố cục co giãn mượt mà trên mobile 375px */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center space-x-3.5 hover:shadow-md transition-shadow">
                 <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                   <Truck className="w-5 h-5" />
                 </div>
                 <div>
                   <h2 className="font-bold text-xs sm:text-sm text-slate-800">Miễn Phí Giao Sách</h2>
-                  <p className="text-xs text-slate-500">Đơn hàng từ 250.000đ</p>
+                  <p className="text-xs text-slate-500">Áp mã FREESHIP mọi đơn hàng</p>
                 </div>
               </div>
 
@@ -3556,8 +3691,27 @@ export default function App() {
                       <div className="h-full bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-600 animate-pulse w-full"></div>
                     </div>
                   )}
-                  <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 transition-all duration-200 ${isLoadingStoreProducts ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
-                    {displayStoreProducts.map((prod) => (
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 transition-all duration-200 ${isLoadingStoreProducts && hasFetchedStoreProducts ? 'opacity-40 pointer-events-none' : 'opacity-100'}`}>
+                    {!hasFetchedStoreProducts && isLoadingStoreProducts ? (
+                      Array.from({ length: 12 }).map((_, idx) => (
+                        <div
+                          key={`store-skeleton-${idx}`}
+                          className="bg-white rounded-3xl border border-slate-200/80 p-3.5 shadow-sm animate-pulse flex flex-col justify-between"
+                        >
+                          <div className="aspect-[3/4] rounded-2xl bg-slate-200" />
+                          <div className="pt-3.5 space-y-3">
+                            <div className="h-4 bg-slate-200 rounded w-1/3" />
+                            <div className="h-5 bg-slate-200 rounded w-3/4" />
+                            <div className="h-4 bg-slate-200 rounded w-1/2" />
+                            <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                              <div className="h-5 bg-slate-200 rounded w-20" />
+                              <div className="h-9 w-9 bg-slate-200 rounded-xl" />
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      displayStoreProducts.map((prod) => (
                       <div
                         key={prod.id}
                         className="bg-white rounded-3xl border border-slate-200/80 p-3.5 shadow-sm hover:shadow-md hover:border-blue-300 hover:-translate-y-1.5 transition-all duration-300 flex flex-col justify-between group"
@@ -3570,7 +3724,10 @@ export default function App() {
                           <img
                             src={prod.imageUrl}
                             alt={prod.name}
-                            className="w-full h-full object-cover  transition-transform duration-500"
+                            onError={(e) => {
+                              (e.target as HTMLImageElement).src = "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&w=600&q=80";
+                            }}
+                            className="w-full h-full object-cover transition-transform duration-500"
                             loading="lazy"
                           />
 
@@ -3584,13 +3741,11 @@ export default function App() {
                           </div>
                         )}
 
-                        {/* Chỉ gắn huy hiệu Bestseller cho sách thật sự có đánh giá cao (tối thiểu 3 lượt đánh giá và rating >= 4.8) */}
+                        {/* Chỉ gắn huy hiệu Bestseller cho sách có đánh giá xuất sắc (tối thiểu 3 lượt đánh giá và rating >= 4.8) */}
                         {Boolean(
                           prod.rating &&
                           prod.rating >= 4.8 &&
-                          prod.reviewsCount &&
-                          prod.reviewsCount >= 3 &&
-                          prod.reviewsCount !== 20
+                          (prod.reviewsCount !== undefined ? prod.reviewsCount >= 3 : true)
                         ) && (
                           <div className="absolute bottom-3 left-3 z-20 bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-900 text-xs font-black px-2 py-0.5 rounded-lg shadow-md flex items-center space-x-1 border border-amber-300/60 backdrop-blur-xs">
                             <span>⭐ Bestseller</span>
@@ -3695,7 +3850,8 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                  ))
+                )}
                   </div>
                 </div>
               )}
@@ -4157,89 +4313,246 @@ export default function App() {
 
         {/* TAB 4: GIỎ HÀNG TOÀN TRANG (FULL-PAGE CART) */}
         {activeTab === "cart" && (
-          <CartPage
-            cart={cart}
-            selectedProductIds={selectedCartIds}
-            onToggleSelectProduct={handleToggleCartSelect}
-            onToggleSelectAll={handleToggleSelectAll}
-            onUpdateQuantity={updateQuantity}
-            onRemoveFromCart={removeFromCart}
-            onClearCart={handleClearCart}
-            onContinueShopping={() => switchTab("products")}
-            onProceedToCheckout={handleOpenCheckout}
-            onSelectProduct={handleSelectProduct}
-            suggestedProducts={products}
-            promoCode={promoCode}
-            setPromoCode={setPromoCode}
-            appliedDiscount={appliedDiscount}
-            onApplyCoupon={handleApplyCoupon}
-            subtotal={subtotal}
-            discountAmount={discountAmount}
-            shippingFee={shippingFee}
-            totalAmount={finalTotal}
-          />
+          <React.Suspense fallback={<SuspenseFallback />}>
+            <CartPage
+              cart={cart}
+              selectedProductIds={selectedCartIds}
+              onToggleSelectProduct={handleToggleCartSelect}
+              onToggleSelectAll={handleToggleSelectAll}
+              onUpdateQuantity={updateQuantity}
+              onRemoveFromCart={removeFromCart}
+              onClearCart={handleClearCart}
+              onContinueShopping={() => switchTab("products")}
+              onProceedToCheckout={handleOpenCheckout}
+              onSelectProduct={handleSelectProduct}
+              suggestedProducts={products}
+              promoCode={promoCode}
+              setPromoCode={setPromoCode}
+              appliedDiscount={appliedDiscount}
+              onApplyCoupon={handleApplyCoupon}
+              subtotal={subtotal}
+              discountAmount={discountAmount}
+              shippingFee={shippingFee}
+              totalAmount={finalTotal}
+            />
+          </React.Suspense>
         )}
 
         {/* TAB 5: ĐƠN HÀNG CỦA TÔI (MY ORDERS TRANG RIÊNG BIỆT - 4 Ô GỘP SHOPEE) */}
         {activeTab === "orders" && (
-          <MyOrdersPage
-            orders={userScopedOrders}
-            currentUser={currentUser}
-            initialTab={ordersTabSelection}
-            onContinueShopping={() => switchTab("products")}
-            onReorder={handleReorder}
-            onOpenAuth={() => {
-              setAuthTab("login");
-              setIsAuthModalOpen(true);
-            }}
-            onPrintInvoice={(ord) => setSelectedInvoiceOrder(ord)}
-            onConfirmReceived={handleConfirmReceived}
-            onReviewOrder={handleReviewOrder}
-            onTriggerPickup={handleTriggerPickup}
-            onPayOrder={(ord) => {
-              setSwitchMethodOrder(ord);
-            }}
-          />
+          <React.Suspense fallback={<SuspenseFallback />}>
+            <MyOrdersPage
+              orders={userScopedOrders}
+              currentUser={currentUser}
+              isLoading={isLoadingOrders}
+              initialTab={ordersTabSelection}
+              onContinueShopping={() => switchTab("products")}
+              onReorder={handleReorder}
+              onOpenAuth={() => {
+                setAuthTab("login");
+                setIsAuthModalOpen(true);
+              }}
+              onPrintInvoice={(ord) => setSelectedInvoiceOrder(ord)}
+              onConfirmReceived={handleConfirmReceived}
+              onReviewOrder={handleReviewOrder}
+              onTriggerPickup={handleTriggerPickup}
+              onCancelOrder={(orderId) => handleUpdateOrderStatus(orderId, "Đã hủy")}
+              onPayOrder={(ord) => {
+                setSwitchMethodOrder(ord);
+              }}
+            />
+          </React.Suspense>
         )}
 
         {/* TAB 6: HỒ SƠ ĐỘC GIẢ (USER PROFILE TRANG RIÊNG BIỆT) */}
         {activeTab === "profile" && (
-          <ProfilePage
-            currentUser={currentUser}
-            onUpdateProfile={handleUpdateProfile}
-            orders={userScopedOrders}
-            ordersCount={userScopedOrders.length}
-            wishlistCount={wishlist.length}
-            onNavigateToOrders={handleNavigateToOrders}
-            onNavigateToWishlist={() => setIsWishlistOpen(true)}
-            onOpenAuth={() => {
-              setAuthTab("login");
-              setIsAuthModalOpen(true);
-            }}
-            onLogout={handleLogout}
-            onContinueShopping={() => switchTab("products")}
-          />
+          <React.Suspense fallback={<SuspenseFallback />}>
+            <ProfilePage
+              currentUser={currentUser}
+              onUpdateProfile={handleUpdateProfile}
+              orders={userScopedOrders}
+              ordersCount={userScopedOrders.length}
+              wishlistCount={wishlist.length}
+              onNavigateToOrders={handleNavigateToOrders}
+              onNavigateToWishlist={() => setIsWishlistOpen(true)}
+              onOpenAuth={() => {
+                setAuthTab("login");
+                setIsAuthModalOpen(true);
+              }}
+              onLogout={handleLogout}
+              onContinueShopping={() => switchTab("products")}
+            />
+          </React.Suspense>
         )}
 
         {/* TAB 7: TRUNG TÂM THÔNG BÁO (NOTIFICATIONS PAGE RIÊNG BIỆT) */}
         {activeTab === "notifications" && (
-          <NotificationsPage
-            notifications={notifications}
-            unreadCount={unreadNotificationsCount}
-            currentUser={currentUser}
-            onOpenAuthModal={() => {
-              setAuthError(null);
-              setAuthTab("login");
-              setIsAuthModalOpen(true);
-            }}
-            onMarkAsRead={handleMarkNotificationAsRead}
-            onMarkAllAsRead={handleMarkAllNotificationsAsRead}
-            onDeleteNotification={handleDeleteNotification}
-            onDeleteAllNotifications={handleDeleteAllNotifications}
-            onNavigateToOrders={() => switchTab("orders")}
-            onNavigateToProducts={() => switchTab("products")}
-            onRefresh={fetchNotifications}
-          />
+          <React.Suspense fallback={<SuspenseFallback />}>
+            <NotificationsPage
+              notifications={notifications}
+              unreadCount={unreadNotificationsCount}
+              currentUser={currentUser}
+              onOpenAuthModal={() => {
+                setAuthError(null);
+                setAuthTab("login");
+                setIsAuthModalOpen(true);
+              }}
+              onMarkAsRead={handleMarkNotificationAsRead}
+              onMarkAllAsRead={handleMarkAllNotificationsAsRead}
+              onDeleteNotification={handleDeleteNotification}
+              onDeleteAllNotifications={handleDeleteAllNotifications}
+              onNavigateToOrders={() => switchTab("orders")}
+              onNavigateToProducts={() => switchTab("products")}
+              onRefresh={fetchNotifications}
+            />
+          </React.Suspense>
+        )}
+
+        {/* TAB 8: ĐIỀU KHOẢN DỊCH VỤ (/terms) */}
+        {activeTab === "terms" && (
+          <div className="space-y-6 max-w-4xl mx-auto bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm animate-in fade-in">
+            <div className="border-b border-slate-100 pb-4">
+              <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-full uppercase tracking-wider">
+                Quy Định &amp; Chính Sách
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
+                Điều Khoản Dịch Vụ Nhà Sách BookStore
+              </h1>
+              <p className="text-xs text-slate-500 mt-1">Cập nhật lần cuối: Tháng 11/2026</p>
+            </div>
+
+            <div className="space-y-5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">1. Giới Thiệu &amp; Chấp Thuận Điều Khoản</h2>
+                <p>
+                  Chào mừng quý độc giả đến với BookStore - Nhà sách trực tuyến uy tín và chuẩn mực. Khi truy cập và mua hàng tại hệ thống của chúng tôi, quý khách đồng ý tuân thủ toàn bộ các điều khoản và quy định được nêu rõ tại đây.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">2. Chính Sách Đặt Hàng &amp; Voucher FREESHIP</h2>
+                <p>
+                  Mọi tài khoản và mọi đơn hàng mua sắm tại BookStore đều được hưởng quyền lợi áp dụng mã voucher <strong>FREESHIP</strong> miễn phí giao hàng toàn quốc. Nếu đơn hàng không nhập mã voucher, phí vận chuyển tiêu chuẩn 30.000₫ sẽ được áp dụng.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">3. Chính Sách Đánh Giá Sản Phẩm</h2>
+                <p>
+                  Để đảm bảo tính trung thực và khách quan tuyệt đối cho cộng đồng độc giả, chỉ những khách hàng đã thực tế mua sách và có đơn hàng giao thành công mới được quyền gửi bài đánh giá và nhận xét sản phẩm.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">4. Chính Sách Đổi Trả Sách Trong 7 Ngày</h2>
+                <p>
+                  BookStore cam kết 100% sách thật chuẩn bản quyền Nhà xuất bản. Quý khách được đổi trả sách hoàn toàn miễn phí trong vòng 7 ngày kể từ ngày nhận hàng nếu phát hiện lỗi in ấn, sách rách trang hoặc hư hỏng do vận chuyển.
+                </p>
+              </section>
+            </div>
+
+            <div className="pt-6 border-t border-slate-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => switchTab("products")}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center space-x-1.5"
+              >
+                <ArrowRight className="w-4 h-4 rotate-180" />
+                <span>Quay Lại Tủ Sách</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab("privacy")}
+                className="text-xs font-bold text-blue-600 hover:underline"
+              >
+                Xem Chính Sách Bảo Mật →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 9: CHÍNH SÁCH BẢO MẬT (/privacy) */}
+        {activeTab === "privacy" && (
+          <div className="space-y-6 max-w-4xl mx-auto bg-white p-6 sm:p-10 rounded-3xl border border-slate-200 shadow-sm animate-in fade-in">
+            <div className="border-b border-slate-100 pb-4">
+              <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3 py-1 rounded-full uppercase tracking-wider">
+                Bảo Vệ Dữ Liệu
+              </span>
+              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 mt-2">
+                Chính Sách Bảo Mật Thông Tin Khách Hàng
+              </h1>
+              <p className="text-xs text-slate-500 mt-1">Cập nhật lần cuối: Tháng 11/2026</p>
+            </div>
+
+            <div className="space-y-5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">1. Thu Thập Dữ Liệu Khách Hàng</h2>
+                <p>
+                  BookStore chỉ thu thập các thông tin tối thiểu cần thiết phục vụ xử lý giao hàng và chăm sóc khách hàng: Họ tên, số điện thoại, địa chỉ nhận hàng và địa chỉ email. Chúng tôi cam kết không chia sẻ dữ liệu với bên thứ ba vì bất kỳ mục đích thương mại nào.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">2. Bảo Mật Thanh Toán</h2>
+                <p>
+                  Mọi giao dịch qua VietQR, VNPAY, MoMo đều được xử lý qua cổng thanh toán bảo mật với cơ chế mã hóa đầu cuối. BookStore không lưu trữ mật khẩu thanh toán hay thông tin thẻ ngân hàng của quý khách.
+                </p>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">3. Quyền Của Chủ Thể Dữ Liệu</h2>
+                <p>
+                  Quý khách có toàn quyền xem, chỉnh sửa thông tin cá nhân trong mục Hồ Sơ hoặc yêu cầu đóng băng, xóa tài khoản vĩnh viễn khi không còn nhu cầu sử dụng.
+                </p>
+              </section>
+            </div>
+
+            <div className="pt-6 border-t border-slate-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => switchTab("products")}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center space-x-1.5"
+              >
+                <ArrowRight className="w-4 h-4 rotate-180" />
+                <span>Quay Lại Tủ Sách</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchTab("terms")}
+                className="text-xs font-bold text-blue-600 hover:underline"
+              >
+                Xem Điều Khoản Dịch Vụ →
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 10: TRANG 404 KHÔNG TÌM THẤY (/not_found) */}
+        {activeTab === "not_found" && (
+          <div className="max-w-md mx-auto text-center py-16 px-4 space-y-5 animate-in fade-in">
+            <div className="w-24 h-24 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mx-auto shadow-inner">
+              <BookOpen className="w-12 h-12 stroke-[1.5]" />
+            </div>
+            <div className="space-y-2">
+              <span className="text-4xl sm:text-5xl font-black text-slate-900 tracking-tight block">404</span>
+              <h2 className="text-xl sm:text-2xl font-bold text-slate-800">
+                Không Tìm Thấy Trang Yêu Cầu
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-sm mx-auto leading-relaxed">
+                Đường dẫn bạn vừa truy cập không tồn tại hoặc đã được thay đổi. Vui lòng quay lại tủ sách để tiếp tục khám phá tri thức.
+              </p>
+            </div>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => switchTab("products")}
+                className="inline-flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-2xl text-xs sm:text-sm font-bold shadow-lg transition-all transform hover:-translate-y-0.5"
+              >
+                <ArrowRight className="w-4 h-4 rotate-180" />
+                <span>Quay Lại Trang Chủ BookStore</span>
+              </button>
+            </div>
+          </div>
         )}
 
         {/* AUTHENTICATION MODAL */}
@@ -5189,6 +5502,7 @@ export default function App() {
         )}
 
         {/* MODAL THANH TOÁN VIETQR */}
+        <React.Suspense fallback={null}>
         <PaymentQRModal
           isOpen={isPaymentQROpen}
           onClose={() => {
@@ -5311,6 +5625,7 @@ export default function App() {
           order={selectedInvoiceOrder}
           onClose={() => setSelectedInvoiceOrder(null)}
         />
+        </React.Suspense>
       </div>
 
       {/* Footer Nhà Sách Cao Cấp 4 Cột */}
@@ -5381,7 +5696,7 @@ export default function App() {
               <ul className="space-y-2.5 text-slate-300 text-xs">
                 <li className="flex items-start space-x-2">
                   <Truck className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
-                  <span>Freeship toàn quốc cho đơn hàng từ 250.000₫</span>
+                  <span>Mã FREESHIP toàn quốc cho mọi đơn hàng</span>
                 </li>
                 <li className="flex items-start space-x-2">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
@@ -5431,6 +5746,28 @@ export default function App() {
           <div className="border-t border-slate-800/80 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-300 gap-2">
             <p className="text-slate-200 font-medium">&copy; {new Date().getFullYear()} BookStore &bull; Hệ Thống Nhà Sách Trực Tuyến &amp; Tri Thức Số.</p>
             <div className="flex items-center space-x-3 text-slate-300">
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  switchTab("terms");
+                }}
+                className="hover:text-blue-300 transition-colors"
+              >
+                Điều khoản
+              </a>
+              <span>&bull;</span>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  switchTab("privacy");
+                }}
+                className="hover:text-blue-300 transition-colors"
+              >
+                Bảo mật
+              </a>
+              <span>&bull;</span>
               <button
                 onClick={() => switchTab("admin")}
                 className="hover:text-blue-300 transition-colors flex items-center space-x-1 text-slate-300"

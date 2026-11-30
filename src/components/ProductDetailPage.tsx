@@ -93,6 +93,20 @@ export default function ProductDetailPage({
     }
   }, [product?.id]);
 
+  // Tự động đồng bộ đánh giá liên tục Real-time (4s/lần khi tab đang mở)
+  useEffect(() => {
+    if (!product?.id) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      api.getProductReviews(product.id).then((data) => {
+        if (Array.isArray(data)) {
+          setReviews(data);
+        }
+      }).catch(() => {});
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [product?.id]);
+
   // Review Form state
   const [reviewerName, setReviewerName] = useState("");
   const [reviewRating, setReviewRating] = useState(5);
@@ -103,10 +117,10 @@ export default function ProductDetailPage({
   // Bộ lọc đánh giá theo số sao hoặc có ảnh
   const [reviewFilter, setReviewFilter] = useState<"all" | 5 | 4 | 3 | "has_photo">("all");
 
-  // 1. Kiểm tra xem người dùng đã mua và nhận sách này trong đơn hàng chưa
+  // 1. Kiểm tra xem người dùng đã mua và nhận sách này trong đơn hàng chưa (phải hoàn tất đơn)
   const userReceivedOrder = userOrders?.find(
     (ord) =>
-      (ord.status === "Hoàn tất" || Boolean(ord.receivedAt)) &&
+      ord.status === "Hoàn tất" &&
       ord.items.some((it) => it.product.id === product.id)
   );
 
@@ -364,12 +378,23 @@ export default function ProductDetailPage({
         }).catch(console.error);
       }
 
-      // Phát tín hiệu Real-time BroadcastChannel sang tab Admin cập nhật tức thì 0ms
+      // Phát tín hiệu Real-time BroadcastChannel sang trang chủ và tab Admin cập nhật tức thì 0ms (không cần F5)
       try {
         const channel = new BroadcastChannel("bookstore_reviews_sync");
-        channel.postMessage({ type: "REVIEW_UPDATED", productId: product.id });
+        channel.postMessage({
+          type: "REVIEW_UPDATED",
+          productId: product.id,
+          rating: res?.product?.rating,
+          reviewsCount: res?.product?.reviewsCount
+        });
         channel.close();
       } catch {}
+
+      // Cập nhật thông số sao và số lượt đánh giá tại chỗ cho sản phẩm đang xem
+      if (res?.product) {
+        if (typeof res.product.rating === "number") product.rating = res.product.rating;
+        if (typeof res.product.reviewsCount === "number") product.reviewsCount = res.product.reviewsCount;
+      }
 
       setReviewContent("");
       setReviewImage("");

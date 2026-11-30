@@ -108,6 +108,7 @@ export interface OrderRecord {
   isReviewed?: boolean;
   reviewRating?: number;
   reviewComment?: string;
+  itemReviews?: Record<string, { rating: number; comment: string; imageUrl?: string }>;
   reviewedAt?: string;
   receivedAt?: string;
   total?: number;
@@ -652,10 +653,20 @@ export default function AdminPanel({
   // Cập nhật trạng thái đơn hàng thời gian thực (Real-time UI Update 0ms)
   const handleUpdateOrderStatusRealtime = (orderId: string, newStatus: AdminOrderStatus, extraData?: any) => {
     orderPageCacheRef.current.clear();
-    setServerOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, status: newStatus, ...extraData } : o))
-    );
+    setServerOrders((prev) => {
+      // Nếu đang lọc theo 1 tab cụ thể (vd Chờ giao hàng) mà chuyển trạng thái (sang Hoàn tất),
+      // thì lập tức loại bỏ đơn này khỏi tab hiện tại để giao diện đồng bộ tức thì
+      if (adminOrderFilter !== "all" && adminOrderFilter !== newStatus) {
+        return prev.filter((o) => o.id !== orderId);
+      }
+      return prev.map((o) => (o.id === orderId ? { ...o, status: newStatus, ...extraData } : o));
+    });
     onUpdateOrderStatus(orderId, newStatus, extraData);
+    // Tự động làm mới danh sách đơn từ máy chủ để đồng bộ số liệu các tab KPI ngay lập tức
+    setTimeout(() => {
+      orderPageCacheRef.current.clear();
+      fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
+    }, 350);
   };
 
   // Xác nhận lên lịch lấy và giao hàng cho đơn
@@ -837,6 +848,8 @@ export default function AdminPanel({
       window.removeEventListener("focus", handleVisibilityOrFocus);
     };
   }, [adminReviewPage, adminReviewsPerPage, reviewRatingFilter, selectedProductReviewFilter, debouncedReviewSearchQuery, adminTab]);
+
+
 
   // Mở modal chỉnh sửa đánh giá
   const handleOpenEditReview = (rev: ReviewItem) => {
@@ -1435,9 +1448,9 @@ export default function AdminPanel({
     } catch {}
   };
 
-  const fetchServerUsers = async (page = adminUserPage, limit = adminUsersPerPage) => {
+  const fetchServerUsers = async (page = adminUserPage, limit = adminUsersPerPage, forceRefresh = false) => {
     const cacheKey = `${page}-${limit}-${userRoleFilter}-${userStatusFilter}-${debouncedUserSearchQuery}`;
-    if (userPageCacheRef.current.has(cacheKey)) {
+    if (!forceRefresh && userPageCacheRef.current.has(cacheKey)) {
       const cached = userPageCacheRef.current.get(cacheKey)!;
       setServerUsers(cached.data);
       setServerTotalUsers(cached.count);
@@ -1517,6 +1530,28 @@ export default function AdminPanel({
     return { total, adminCount, staffCount, customerCount, lockedCount };
   }, [users, serverUserStats, displayTotalUserCount, serverTotalUsers]);
 
+  // Hệ thống đồng bộ liên tục Real-time tự động cho Admin Console (0ms delay, không cần F5)
+  // Tự động kiểm tra và cập nhật dữ liệu các tab Đơn hàng, Đánh giá, Người dùng khi tab đang mở
+  useEffect(() => {
+    const syncInterval = setInterval(() => {
+      // Chỉ tự động đồng bộ ngầm khi tab trình duyệt đang mở (visible) để tối ưu hiệu năng
+      if (document.visibilityState !== "visible") return;
+
+      if (adminTab === "orders") {
+        orderPageCacheRef.current.clear();
+        fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
+      } else if (adminTab === "reviews") {
+        reviewPageCacheRef.current.clear();
+        fetchReviews(adminReviewPage, adminReviewsPerPage, true);
+      } else if (adminTab === "users") {
+        userPageCacheRef.current.clear();
+        fetchServerUsers(adminUserPage, adminUsersPerPage, true);
+      }
+    }, 4000);
+
+    return () => clearInterval(syncInterval);
+  }, [adminTab, adminOrderPage, adminOrdersPerPage, adminReviewPage, adminReviewsPerPage, adminUserPage, adminUsersPerPage, adminOrderFilter, reviewRatingFilter, userRoleFilter, debouncedOrderSearch, debouncedReviewSearchQuery, debouncedUserSearchQuery]);
+
   // Open Create User Modal
   const handleOpenCreateUser = () => {
     setEditingUser(null);
@@ -1568,7 +1603,7 @@ export default function AdminPanel({
   };
 
   // Submit User Form (Create or Edit)
-  const handleSubmitUserForm = (e: React.FormEvent) => {
+  const handleSubmitUserForm = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = userFormName.trim();
     const cleanEmail = userFormEmail.trim();
@@ -1637,11 +1672,15 @@ export default function AdminPanel({
         avatarUrl: cleanAvatar,
       };
       setServerUsers((prev) => prev.map((u) => (u.id === editingUser.id ? updatedUser : u)));
-      if (onUpdateUser) onUpdateUser(updatedUser);
+      setIsUserModalOpen(false);
       userPageCacheRef.current.clear();
-      api.updateUser(editingUser.id, updatedUser).then(() => {
-        fetchServerUsers(adminUserPage, adminUsersPerPage);
-      }).catch(console.error);
+      try {
+        await api.updateUser(editingUser.id, updatedUser);
+        if (onUpdateUser) onUpdateUser(updatedUser);
+        await fetchServerUsers(adminUserPage, adminUsersPerPage, true);
+      } catch (err) {
+        console.error(err);
+      }
     } else {
       const targetRole: "staff" | "customer" =
         userFormRole === "admin" ? "customer" : (userFormRole as "staff" | "customer");
@@ -1658,13 +1697,16 @@ export default function AdminPanel({
         avatarUrl: cleanAvatar,
         createdAt: new Date().toLocaleDateString("vi-VN"),
       };
-      setServerUsers((prev) => [newUser, ...prev]);
+      setServerUsers((prev) => [newUser, ...prev.filter((u) => u.email !== newUser.email)]);
       setServerTotalUsers((prev) => prev + 1);
-      if (onAddUser) onAddUser(newUser);
       userPageCacheRef.current.clear();
-      fetchServerUsers(adminUserPage, adminUsersPerPage);
+      setIsUserModalOpen(false);
+      if (onAddUser) {
+        await onAddUser(newUser);
+      }
+      setAdminUserPage(1);
+      await fetchServerUsers(1, adminUsersPerPage, true);
     }
-    setIsUserModalOpen(false);
   };
 
   // Confirm Delete User
@@ -2728,31 +2770,57 @@ export default function AdminPanel({
                             </div>
                           </td>
 
-                          {/* Cột 5: Trạng Thái - Cho phép Admin cập nhật liên tục mọi trạng thái đơn hàng */}
+                          {/* Cột 5: Trạng Thái - Khóa không cho chuyển lùi bước trước, đã Hoàn tất thì bỏ dropdown */}
                           <td className="py-3.5 px-4 text-xs align-middle">
                             <div className="flex flex-col items-center justify-center space-y-1.5">
-                              {/* Bộ chọn trạng thái trực tiếp: Admin cập nhật tức thì bất kỳ trạng thái nào */}
-                              <select
-                                value={ord.status}
-                                onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
-                                className={`w-full max-w-[170px] px-2.5 py-1 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
-                                  isDone
-                                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                    : isShipping
-                                    ? "bg-blue-50 text-blue-800 border-blue-300"
-                                    : isPickup
-                                    ? "bg-indigo-50 text-indigo-800 border-indigo-300"
-                                    : ord.status === "Đã hủy"
-                                    ? "bg-rose-50 text-rose-800 border-rose-300"
-                                    : "bg-amber-50 text-amber-800 border-amber-300"
-                                }`}
-                              >
-                                <option value="Chờ xác nhận">Chờ xác nhận</option>
-                                <option value="Chờ lấy hàng">Chờ lấy hàng</option>
-                                <option value="Chờ giao hàng">Chờ giao hàng</option>
-                                <option value="Hoàn tất">Hoàn tất / Đã giao</option>
-                                <option value="Đã hủy">Đã hủy đơn</option>
-                              </select>
+                              {/* 1. Đơn đã Hoàn tất: Bỏ hoàn toàn dropdown, chỉ hiện badge tĩnh */}
+                              {isDone ? (
+                                <div className="w-full max-w-[170px] px-2.5 py-1.5 rounded-xl font-bold text-xs bg-emerald-50 text-emerald-800 border border-emerald-300 flex items-center justify-center space-x-1.5 shadow-2xs select-none">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>Hoàn tất / Đã giao</span>
+                                </div>
+                              ) : ord.status === "Đã hủy" ? (
+                                /* 2. Đơn đã Hủy: Bỏ dropdown, chỉ hiện badge tĩnh */
+                                <div className="w-full max-w-[170px] px-2.5 py-1.5 rounded-xl font-bold text-xs bg-rose-50 text-rose-800 border border-rose-300 flex items-center justify-center space-x-1.5 shadow-2xs select-none">
+                                  <X className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  <span>Đã hủy đơn</span>
+                                </div>
+                              ) : (
+                                /* 3. Đơn đang xử lý: Bộ chọn trạng thái tiến 1 chiều (không cho chọn lùi về bước trước) */
+                                <select
+                                  value={ord.status}
+                                  onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
+                                  className={`w-full max-w-[170px] px-2.5 py-1 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
+                                    isShipping
+                                      ? "bg-blue-50 text-blue-800 border-blue-300"
+                                      : isPickup
+                                      ? "bg-indigo-50 text-indigo-800 border-indigo-300"
+                                      : "bg-amber-50 text-amber-800 border-amber-300"
+                                  }`}
+                                >
+                                  {(ord.status === "Chờ xác nhận" || ord.status === "Đang xử lý") && (
+                                    <>
+                                      <option value="Chờ xác nhận">Chờ xác nhận</option>
+                                      <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                                      <option value="Đã hủy">Đã hủy đơn</option>
+                                    </>
+                                  )}
+                                  {ord.status === "Chờ lấy hàng" && (
+                                    <>
+                                      <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                                      <option value="Chờ giao hàng">Chờ giao hàng</option>
+                                      <option value="Đã hủy">Đã hủy đơn</option>
+                                    </>
+                                  )}
+                                  {(ord.status === "Chờ giao hàng" || ord.status === "Đang giao") && (
+                                    <>
+                                      <option value="Chờ giao hàng">Chờ giao hàng</option>
+                                      <option value="Hoàn tất">Hoàn tất / Đã giao</option>
+                                      <option value="Đã hủy">Đã hủy đơn</option>
+                                    </>
+                                  )}
+                                </select>
+                              )}
 
                               {/* Đơn Chờ xác nhận: Nút hẹn lịch lấy & giao hàng để xác nhận đơn */}
                               {isPendingConfirm && (
@@ -2927,27 +2995,54 @@ export default function AdminPanel({
                             </button>
                           )}
 
-                          <select
-                            value={ord.status}
-                            onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
-                            className={`px-3 py-1.5 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
-                              isDone
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                : isShipping
-                                ? "bg-blue-50 text-blue-800 border-blue-300"
-                                : isPickup
-                                ? "bg-indigo-50 text-indigo-800 border-indigo-300"
-                                : ord.status === "Đã hủy"
-                                ? "bg-rose-50 text-rose-800 border-rose-300"
-                                : "bg-amber-50 text-amber-800 border-amber-300"
-                            }`}
-                          >
-                            <option value="Chờ xác nhận">Chờ xác nhận</option>
-                            <option value="Chờ lấy hàng">Chờ lấy hàng</option>
-                            <option value="Chờ giao hàng">Chờ giao hàng</option>
-                            <option value="Hoàn tất">Hoàn tất / Đã giao</option>
-                            <option value="Đã hủy">Đã hủy đơn</option>
-                          </select>
+                          {/* 1. Đơn đã Hoàn tất: Bỏ hoàn toàn dropdown, chỉ hiện badge tĩnh */}
+                          {isDone ? (
+                            <div className="px-3 py-1.5 rounded-xl font-bold text-xs bg-emerald-50 text-emerald-800 border border-emerald-300 flex items-center space-x-1.5 shadow-2xs select-none">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>Hoàn tất / Đã giao</span>
+                            </div>
+                          ) : ord.status === "Đã hủy" ? (
+                            /* 2. Đơn đã Hủy: Bỏ dropdown, chỉ hiện badge tĩnh */
+                            <div className="px-3 py-1.5 rounded-xl font-bold text-xs bg-rose-50 text-rose-800 border border-rose-300 flex items-center space-x-1.5 shadow-2xs select-none">
+                              <X className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                              <span>Đã hủy đơn</span>
+                            </div>
+                          ) : (
+                            /* 3. Đơn đang xử lý: Bộ chọn trạng thái tiến 1 chiều (không cho chọn lùi về bước trước) */
+                            <select
+                              value={ord.status}
+                              onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
+                              className={`px-3 py-1.5 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
+                                isShipping
+                                  ? "bg-blue-50 text-blue-800 border-blue-300"
+                                  : isPickup
+                                  ? "bg-indigo-50 text-indigo-800 border-indigo-300"
+                                  : "bg-amber-50 text-amber-800 border-amber-300"
+                              }`}
+                            >
+                              {(ord.status === "Chờ xác nhận" || ord.status === "Đang xử lý") && (
+                                <>
+                                  <option value="Chờ xác nhận">Chờ xác nhận</option>
+                                  <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                                  <option value="Đã hủy">Đã hủy đơn</option>
+                                </>
+                              )}
+                              {ord.status === "Chờ lấy hàng" && (
+                                <>
+                                  <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                                  <option value="Chờ giao hàng">Chờ giao hàng</option>
+                                  <option value="Đã hủy">Đã hủy đơn</option>
+                                </>
+                              )}
+                              {(ord.status === "Chờ giao hàng" || ord.status === "Đang giao") && (
+                                <>
+                                  <option value="Chờ giao hàng">Chờ giao hàng</option>
+                                  <option value="Hoàn tất">Hoàn tất / Đã giao</option>
+                                  <option value="Đã hủy">Đã hủy đơn</option>
+                                </>
+                              )}
+                            </select>
+                          )}
 
                           <button
                             type="button"

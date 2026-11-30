@@ -129,6 +129,31 @@ export default function NotificationsTab() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  // State tìm kiếm người dùng cụ thể bằng tên / email / SĐT
+  const [userSearchText, setUserSearchText] = useState<string>("");
+  const [searchedUsers, setSearchedUsers] = useState<UserAccount[]>([]);
+  const [isSearchingUsers, setIsSearchingUsers] = useState<boolean>(false);
+  const [selectedUserObj, setSelectedUserObj] = useState<UserAccount | null>(null);
+
+  // Tìm kiếm người dùng động qua API theo từ khóa tên
+  useEffect(() => {
+    if (!userSearchText.trim()) {
+      setSearchedUsers([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setIsSearchingUsers(true);
+      try {
+        const res = await api.getUsers({ search: userSearchText.trim(), limit: 10 });
+        if (res && Array.isArray(res.data)) {
+          setSearchedUsers(res.data);
+        }
+      } catch {}
+      setIsSearchingUsers(false);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [userSearchText]);
+
   // State Modal Xem Chi Tiết
   const [viewingNotification, setViewingNotification] = useState<NotificationItem | null>(null);
 
@@ -270,6 +295,9 @@ export default function NotificationsTab() {
     setCreateMessage("");
     setCreateTarget("broadcast");
     setCreateUserId("");
+    setUserSearchText("");
+    setSearchedUsers([]);
+    setSelectedUserObj(null);
     setCreateLink(type === "coupon" ? "/products" : "/");
     setSelectedCouponCode("");
     setCreateError(null);
@@ -861,28 +889,99 @@ export default function NotificationsTab() {
                         </button>
                       </div>
 
-                      {/* Chọn hoặc nhập mã người nhận cụ thể */}
+                      {/* Tìm kiếm và chọn người nhận cụ thể theo tên (bỏ xổ xuống toàn bộ) */}
                       {createTarget === "specific" && (
                         <div className="mt-2 space-y-2">
-                          <select
-                            value={createUserId}
-                            onChange={(e) => setCreateUserId(e.target.value)}
-                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-2xl p-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                          >
-                            <option value="">-- Chọn người dùng từ hệ thống --</option>
-                            {availableUsers.map((u) => (
-                              <option key={u.id} value={u.id}>
-                                {u.name} ({u.email || u.id})
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            placeholder="Hoặc gõ trực tiếp ID tài khoản..."
-                            value={createUserId}
-                            onChange={(e) => setCreateUserId(e.target.value)}
-                            className="w-full text-xs bg-slate-50 border border-slate-200 rounded-2xl p-2.5 text-slate-800 focus:outline-none"
-                          />
+                          {selectedUserObj ? (
+                            /* Thẻ người dùng đã được chọn */
+                            <div className="p-3 bg-blue-50/90 border border-blue-200 rounded-2xl flex items-center justify-between">
+                              <div className="flex items-center space-x-2.5 min-w-0">
+                                <img
+                                  src={selectedUserObj.avatarUrl || "/default-avatar.png"}
+                                  alt={selectedUserObj.name}
+                                  className="w-8 h-8 rounded-full border border-blue-300 object-cover shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-bold text-slate-800 text-xs truncate">
+                                    {selectedUserObj.name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate">
+                                    {selectedUserObj.email || selectedUserObj.phone || selectedUserObj.id}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedUserObj(null);
+                                  setCreateUserId("");
+                                  setUserSearchText("");
+                                }}
+                                className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 rounded-xl text-xs font-semibold border border-slate-200 transition-colors shrink-0 cursor-pointer"
+                              >
+                                Đổi người khác
+                              </button>
+                            </div>
+                          ) : (
+                            /* Ô nhập tìm kiếm tên người dùng */
+                            <div className="space-y-1.5 relative">
+                              <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  placeholder="Gõ tên, email hoặc SĐT người nhận để tìm kiếm..."
+                                  value={userSearchText}
+                                  onChange={(e) => {
+                                    setUserSearchText(e.target.value);
+                                    setCreateUserId(e.target.value);
+                                  }}
+                                  className="w-full text-xs bg-slate-50 border border-slate-200 rounded-2xl pl-9 pr-3 py-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                />
+                                {isSearchingUsers && (
+                                  <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-slate-400 font-medium animate-pulse">
+                                    Đang tìm...
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Danh sách gợi ý người dùng khi tìm kiếm */}
+                              {userSearchText.trim() && searchedUsers.length > 0 && (
+                                <div className="absolute z-30 left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-52 overflow-y-auto p-1.5 space-y-1 animate-in fade-in zoom-in-95">
+                                  {searchedUsers.map((u) => (
+                                    <div
+                                      key={u.id}
+                                      onClick={() => {
+                                        setSelectedUserObj(u);
+                                        setCreateUserId(u.id);
+                                        setUserSearchText("");
+                                        setSearchedUsers([]);
+                                      }}
+                                      className="p-2 hover:bg-blue-50/80 rounded-xl cursor-pointer flex items-center space-x-2.5 transition-colors"
+                                    >
+                                      <img
+                                        src={u.avatarUrl || "/default-avatar.png"}
+                                        alt={u.name}
+                                        className="w-7 h-7 rounded-full object-cover border border-slate-200 shrink-0"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <p className="font-bold text-slate-800 text-xs truncate">{u.name}</p>
+                                        <p className="text-[11px] text-slate-500 truncate">{u.email || u.phone || u.id}</p>
+                                      </div>
+                                      <span className="text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md font-semibold shrink-0">
+                                        {u.role === "admin" ? "Admin" : u.role === "staff" ? "Nhân viên" : "Khách"}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {userSearchText.trim() && searchedUsers.length === 0 && !isSearchingUsers && (
+                                <p className="text-[11px] text-slate-500 italic px-1">
+                                  Sẽ gửi theo ID/Email: <strong className="text-slate-700">{userSearchText}</strong>
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

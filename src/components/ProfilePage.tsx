@@ -205,6 +205,15 @@ export default function ProfilePage({
       if (res && (res as any).success === false) {
         setProfileError((res as any).message || "Cập nhật thông tin thất bại!");
       } else {
+        // Lưu địa chỉ vào danh sách địa chỉ đã sử dụng để gợi ý khi thanh toán
+        if (currentUser?.id && address.trim()) {
+          try {
+            const key = `bookstore_saved_addresses_${currentUser.id}`;
+            const existing: string[] = JSON.parse(localStorage.getItem(key) || "[]");
+            const updated = Array.from(new Set([address.trim(), ...existing]));
+            localStorage.setItem(key, JSON.stringify(updated));
+          } catch {}
+        }
         setIsSavedSuccess(true);
         setTimeout(() => setIsSavedSuccess(false), 3500);
       }
@@ -627,9 +636,49 @@ export default function ProfilePage({
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
-                  Địa chỉ nhận hàng mặc định
-                </label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-bold text-slate-700">
+                    Địa chỉ nhận hàng mặc định
+                  </label>
+                  <span className="text-[11px] text-blue-600 font-semibold bg-blue-50 px-2 py-0.5 rounded-md border border-blue-100">
+                    Tự động điền khi thanh toán
+                  </span>
+                </div>
+
+                {/* Chọn nhanh nơi ở / Tỉnh - Thành phố */}
+                <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-slate-500">Chọn nhanh nơi ở:</span>
+                  {[
+                    "Đà Nẵng",
+                    "Hà Nội",
+                    "TP. Hồ Chí Minh",
+                    "Cần Thơ",
+                    "Hải Phòng",
+                    "Huế",
+                    "Nha Trang",
+                    "Đà Lạt",
+                  ].map((city) => (
+                    <button
+                      key={city}
+                      type="button"
+                      onClick={() => {
+                        if (!address || ["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế", "Nha Trang", "Đà Lạt"].includes(address.trim())) {
+                          setAddress(city);
+                        } else if (!address.includes(city)) {
+                          setAddress(`${address.trim()}, ${city}`);
+                        }
+                      }}
+                      className={`text-[11px] px-2 py-0.5 rounded-lg border font-medium transition-all ${
+                        address.includes(city)
+                          ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                          : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                      }`}
+                    >
+                      {city}
+                    </button>
+                  ))}
+                </div>
+
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                   <textarea

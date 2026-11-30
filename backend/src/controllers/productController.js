@@ -519,11 +519,17 @@ exports.addProductReview = async (req, res, next) => {
     product.rating = allReviews.length > 0 ? Number((totalRating / allReviews.length).toFixed(1)) : 0;
     await product.save();
 
+    // Trả về dữ liệu chi tiết kèm thông tin rating và reviewsCount mới nhất của sách
     return res.status(existingReview ? 200 : 201).json({
       message: existingReview ? 'Cập nhật đánh giá thành công trên MongoDB' : 'Thêm đánh giá thành công vào collection reviews trên MongoDB',
       data: newReview,
       newReview,
-      allReviews
+      allReviews,
+      product: {
+        id: product.id,
+        rating: product.rating,
+        reviewsCount: product.reviewsCount
+      }
     });
   } catch (err) {
     return next(err);
@@ -578,7 +584,11 @@ exports.deleteReview = async (req, res, next) => {
       await product.save();
     }
 
-    return res.json({ message: 'Xóa đánh giá thành công trên MongoDB', data: deleted });
+    return res.json({
+      message: 'Xóa đánh giá thành công trên MongoDB',
+      data: deleted,
+      product: product ? { id: product.id, rating: product.rating, reviewsCount: product.reviewsCount } : null
+    });
   } catch (err) {
     return next(err);
   }
@@ -648,7 +658,11 @@ exports.updateReview = async (req, res, next) => {
       await product.save();
     }
 
-    return res.json({ message: 'Cập nhật đánh giá thành công trên MongoDB', data: review });
+    return res.json({
+      message: 'Cập nhật đánh giá thành công trên MongoDB',
+      data: review,
+      product: product ? { id: product.id, rating: product.rating, reviewsCount: product.reviewsCount } : null
+    });
   } catch (err) {
     return next(err);
   }

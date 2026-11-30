@@ -96,7 +96,15 @@ exports.getOrders = async (req, res, next) => {
     // Tài khoản Admin/Staff được quyền xem toàn bộ đơn hàng để xử lý vận đơn
 
     if (req.query.status && req.query.status !== 'all') {
-      conditions.push({ status: req.query.status });
+      if (req.query.status === 'Hoàn tất') {
+        conditions.push({ $or: [{ status: 'Hoàn tất' }, { status: 'Đã giao' }] });
+      } else if (req.query.status === 'Chờ giao hàng') {
+        conditions.push({ $or: [{ status: 'Chờ giao hàng' }, { status: 'Đang giao' }] });
+      } else if (req.query.status === 'Chờ xác nhận') {
+        conditions.push({ $or: [{ status: 'Chờ xác nhận' }, { status: 'Đang xử lý' }] });
+      } else {
+        conditions.push({ status: req.query.status });
+      }
     }
     if (req.query.search && req.query.search.trim()) {
       const q = escapeRegex(req.query.search.trim());
@@ -117,10 +125,10 @@ exports.getOrders = async (req, res, next) => {
 
     // Thong ke so luong don hang theo tung trang thai chuẩn xác theo phạm vi người dùng
     const [pendingCount, pickupCount, shippingCount, completedCount, canceledCount] = await Promise.all([
-      Order.countDocuments({ ...baseScopeQuery, status: 'Chờ xác nhận' }),
+      Order.countDocuments({ ...baseScopeQuery, $or: [{ status: 'Chờ xác nhận' }, { status: 'Đang xử lý' }] }),
       Order.countDocuments({ ...baseScopeQuery, status: 'Chờ lấy hàng' }),
-      Order.countDocuments({ ...baseScopeQuery, status: 'Chờ giao hàng' }),
-      Order.countDocuments({ ...baseScopeQuery, status: 'Hoàn tất' }),
+      Order.countDocuments({ ...baseScopeQuery, $or: [{ status: 'Chờ giao hàng' }, { status: 'Đang giao' }] }),
+      Order.countDocuments({ ...baseScopeQuery, $or: [{ status: 'Hoàn tất' }, { status: 'Đã giao' }] }),
       Order.countDocuments({ ...baseScopeQuery, status: 'Đã hủy' })
     ]);
 
@@ -136,7 +144,7 @@ exports.getOrders = async (req, res, next) => {
 
     const orders = await Order.find(query)
       .select('-trackingTimelineFull')
-      .sort({ createdAt: -1 })
+      .sort({ updatedAt: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
       .lean();
@@ -383,8 +391,31 @@ exports.updateOrderStatus = async (req, res, next) => {
       }
     }
 
-    const updateData = {};
-    if (req.body.status !== undefined) updateData.status = req.body.status;
+    const updateData = {
+      updatedAt: new Date()
+    };
+    if (req.body.status !== undefined) {
+      // Kiểm tra quy tắc tiến trình đơn hàng 1 chiều: Không được chuyển lùi về trạng thái trước đó
+      const validTransitions = {
+        'Chờ xác nhận': ['Chờ xác nhận', 'Chờ lấy hàng', 'Đã hủy'],
+        'Đang xử lý': ['Đang xử lý', 'Chờ lấy hàng', 'Đã hủy'],
+        'Chờ lấy hàng': ['Chờ lấy hàng', 'Chờ giao hàng', 'Đã hủy'],
+        'Chờ giao hàng': ['Chờ giao hàng', 'Hoàn tất', 'Đã giao', 'Đã hủy'],
+        'Đang giao': ['Đang giao', 'Hoàn tất', 'Đã giao', 'Đã hủy'],
+        'Hoàn tất': ['Hoàn tất', 'Đã giao'],
+        'Đã giao': ['Đã giao', 'Hoàn tất'],
+        'Đã hủy': ['Đã hủy']
+      };
+      if (req.body.status !== existingOrder.status) {
+        const allowed = validTransitions[existingOrder.status] || [];
+        if (!allowed.includes(req.body.status)) {
+          return res.status(400).json({
+            message: `Không thể chuyển lùi trạng thái từ "${existingOrder.status}" về "${req.body.status}". Quy trình đơn hàng chỉ được phép chuyển tiến bước tiếp theo hoặc hủy đơn.`
+          });
+        }
+      }
+      updateData.status = req.body.status;
+    }
     if (req.body.paymentMethod !== undefined) updateData.paymentMethod = String(req.body.paymentMethod);
     if (req.body.isPaid !== undefined) updateData.isPaid = Boolean(req.body.isPaid);
     if (req.body.pickupTime !== undefined) updateData.pickupTime = req.body.pickupTime;

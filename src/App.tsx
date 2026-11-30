@@ -161,6 +161,8 @@ export interface OrderRecord {
   reviewRating?: number;
   reviewComment?: string;
   reviewImage?: string;
+  // Đánh giá riêng cho từng cuốn sách khác nhau trong cùng một đơn hàng
+  itemReviews?: Record<string, { rating: number; comment: string; imageUrl?: string }>;
   reviewedAt?: string;
   couponCode?: string;
   discountAmount?: number;
@@ -552,6 +554,13 @@ export default function App() {
         return;
       }
     }
+    // Tự động điền thông tin người dùng từ hồ sơ cá nhân (Auto-fill)
+    setCustomerInfo((prev) => ({
+      ...prev,
+      fullName: prev.fullName || currentUser.name || "",
+      phone: prev.phone || currentUser.phone || "",
+      address: currentUser.address || prev.address || "",
+    }));
     setIsCheckoutOpen(true);
   };
 
@@ -916,8 +925,16 @@ export default function App() {
     document.addEventListener("visibilitychange", handleVisibilityOrFocus);
     window.addEventListener("focus", handleVisibilityOrFocus);
 
+    // Tự động đồng bộ đơn hàng liên tục 4s/lần khi đang mở trang
+    const syncOrdersInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshOrders();
+      }
+    }, 4000);
+
     return () => {
       channel?.close();
+      clearInterval(syncOrdersInterval);
       window.removeEventListener("storage", handleStorageChange);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
@@ -1059,6 +1076,42 @@ export default function App() {
       window.removeEventListener("bookstore_categories_sync", handleLocalCatSync);
     };
   }, [fetchCategories]);
+
+  // Lắng nghe tín hiệu đồng bộ đánh giá và cập nhật số sao tổng tức thì không cần F5
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("bookstore_reviews_sync");
+      channel.onmessage = (event) => {
+        if (event.data?.type === "REVIEW_UPDATED" && event.data?.productId) {
+          const { productId, rating, reviewsCount } = event.data;
+          // Xóa bộ nhớ đệm phân trang cửa hàng
+          storePageCacheRef.current.clear();
+          if (typeof rating === "number") {
+            setProducts((prev) =>
+              prev.map((p) =>
+                p.id === productId ? { ...p, rating, reviewsCount: reviewsCount ?? p.reviewsCount } : p
+              )
+            );
+            setStoreProducts((prev) =>
+              prev.map((p) =>
+                p.id === productId ? { ...p, rating, reviewsCount: reviewsCount ?? p.reviewsCount } : p
+              )
+            );
+          } else {
+            // Nạp lại ngầm dữ liệu nếu không có thông số trực tiếp
+            fetchStoreProducts(currentPage, itemsPerPage);
+          }
+        }
+      };
+    } catch {
+      // ignore
+    }
+
+    return () => {
+      if (channel) channel.close();
+    };
+  }, [currentPage, itemsPerPage]);
 
   // Thao tác đánh dấu 1 thông báo cụ thể là đã đọc
   const handleMarkNotificationAsRead = async (id: string) => {
@@ -1965,6 +2018,16 @@ export default function App() {
     const generatedId = "DB-" + Math.floor(100000 + Math.random() * 900000);
     setCurrentOrderId(generatedId);
 
+    // Lưu địa chỉ giao hàng vào danh sách địa chỉ đã sử dụng của khách hàng để gợi ý cho các lần sau
+    if (currentUser?.id && customerInfo.address?.trim()) {
+      try {
+        const key = `bookstore_saved_addresses_${currentUser.id}`;
+        const existing: string[] = JSON.parse(localStorage.getItem(key) || "[]");
+        const updated = Array.from(new Set([customerInfo.address.trim(), ...existing]));
+        localStorage.setItem(key, JSON.stringify(updated));
+      } catch {}
+    }
+
     // Ghi nhận chính xác số tiền cần thanh toán cho các sản phẩm đã tick chọn
     const orderTotalToPay = finalTotal;
     setPaymentOrderTotal(orderTotalToPay);
@@ -2215,8 +2278,14 @@ export default function App() {
     showToast(`Xác nhận đã nhận hàng đơn #${orderId}! Đơn đã chuyển sang phần Đánh giá.`);
   };
 
-  // Gửi nhận xét đánh giá đơn hàng (Nếu chưa đánh giá thì hiện số, đánh giá rồi thì ko hiện nữa)
-  const handleReviewOrder = (orderId: string, rating: number, comment: string, reviewImage?: string) => {
+  // Gửi nhận xét đánh giá đơn hàng (hỗ trợ đánh giá riêng cho từng cuốn sách khác nhau)
+  const handleReviewOrder = (
+    orderId: string,
+    rating: number,
+    comment: string,
+    reviewImage?: string,
+    itemReviews?: Record<string, { rating: number; comment: string; imageUrl?: string }>
+  ) => {
     const targetOrder = orders.find((o) => o.id === orderId);
     const updated = orders.map((ord) => {
       if (ord.id === orderId) {
@@ -2226,6 +2295,7 @@ export default function App() {
           reviewRating: rating,
           reviewComment: comment,
           reviewImage: reviewImage || ord.reviewImage,
+          itemReviews: itemReviews || ord.itemReviews,
           reviewedAt: new Date().toLocaleDateString("vi-VN"),
         };
       }
@@ -2258,21 +2328,34 @@ export default function App() {
       reviewRating: rating,
       reviewComment: comment,
       reviewImage: reviewImage || undefined,
+      itemReviews: itemReviews || undefined,
       reviewedAt: new Date().toLocaleDateString("vi-VN"),
     }).catch(console.error);
 
-    // Tự động đồng bộ đánh giá và ảnh chụp thực tế vào từng tác phẩm sách trong đơn hàng
+    // Tự động đồng bộ đánh giá riêng biệt cho từng tác phẩm sách trong đơn hàng lên MongoDB
     if (targetOrder && targetOrder.items && targetOrder.items.length > 0) {
       const authorName = currentUser?.name || targetOrder.customerInfo?.fullName || "Độc giả BookStore";
+      const processedProductIds = new Set<string>();
+
       targetOrder.items.forEach((item) => {
+        if (!item?.product?.id) return;
+        if (processedProductIds.has(item.product.id)) return;
+        processedProductIds.add(item.product.id);
+
+        const specificReview = itemReviews ? itemReviews[item.product.id] : null;
+        const prodRating = specificReview?.rating ?? rating;
+        const prodComment = specificReview?.comment?.trim() || comment;
+        const prodImage = specificReview?.imageUrl || reviewImage;
+
         api.addProductReview(item.product.id, {
           author: authorName,
-          rating: rating,
-          content: comment,
-          imageUrl: reviewImage || undefined,
+          rating: prodRating,
+          content: prodComment,
+          imageUrl: prodImage || undefined,
           userId: currentUser?.id || targetOrder.userId,
         }).then((res) => {
           if (res && res.product) {
+            // Cập nhật rating và reviewsCount ngay lập tức vào state storeProducts và products
             setProducts((prev) =>
               prev.map((p) =>
                 p.id === item.product.id
@@ -2280,6 +2363,27 @@ export default function App() {
                   : p
               )
             );
+            setStoreProducts((prev) =>
+              prev.map((p) =>
+                p.id === item.product.id
+                  ? { ...p, rating: res.product.rating, reviewsCount: res.product.reviewsCount }
+                  : p
+              )
+            );
+            // Xóa cache bộ nhớ đệm phân trang cửa hàng
+            storePageCacheRef.current.clear();
+
+            // Phát tín hiệu Real-time BroadcastChannel cập nhật số sao toàn bộ các tab và cửa sổ
+            try {
+              const ch = new BroadcastChannel("bookstore_reviews_sync");
+              ch.postMessage({
+                type: "REVIEW_UPDATED",
+                productId: item.product.id,
+                rating: res.product.rating,
+                reviewsCount: res.product.reviewsCount
+              });
+              ch.close();
+            } catch {}
           }
         }).catch((err) => {
           console.warn("[App] Lỗi đồng bộ review từ đơn hàng sang chi tiết sách:", err);
@@ -2287,7 +2391,7 @@ export default function App() {
       });
     }
 
-    showToast(`Đã gửi đánh giá đơn #${orderId} và tự động đồng bộ nhận xét vào trang sách thành công!`);
+    showToast(`Đã gửi đánh giá đơn #${orderId} và lưu nhận xét riêng cho từng tác phẩm thành công!`);
   };
 
   // Kích hoạt shipper lấy hàng sớm (phục vụ test nhanh chuyển từ Chờ lấy hàng sang Chờ giao hàng)
@@ -3044,22 +3148,11 @@ export default function App() {
                         setAuthTab("login");
                         setIsAuthModalOpen(true);
                       }}
-                      className="flex items-center space-x-1 sm:space-x-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap"
+                      className="flex items-center space-x-1.5 px-3 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors whitespace-nowrap cursor-pointer shadow-xs"
                       aria-label="Đăng nhập tài khoản"
                     >
                       <LogIn className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Đăng nhập</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setAuthTab("register");
-                        setIsAuthModalOpen(true);
-                      }}
-                      className="hidden md:flex items-center space-x-1.5 px-3 py-2 text-xs font-bold text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-xl transition-colors whitespace-nowrap"
-                      aria-label="Đăng ký tài khoản mới"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      <span>Đăng ký</span>
+                      <span>Đăng nhập</span>
                     </button>
                   </div>
                 )}
@@ -5200,9 +5293,118 @@ export default function App() {
                     </div>
 
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">
-                        Địa chỉ nhận hàng chi tiết *
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-semibold text-slate-700">
+                          Địa chỉ nhận hàng chi tiết *
+                        </label>
+                        {currentUser?.address && customerInfo.address !== currentUser.address && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCustomerInfo({
+                                ...customerInfo,
+                                address: currentUser.address || "",
+                              })
+                            }
+                            className="text-[11px] text-blue-600 hover:text-blue-700 font-bold hover:underline flex items-center space-x-1"
+                          >
+                            <MapPin className="w-3 h-3 inline" />
+                            <span>Lấy địa chỉ mặc định</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Thanh sổ xuống (Dropdown) chọn địa chỉ mà khách hàng đã từng nhập trước đây */}
+                      {(() => {
+                        const set = new Set<string>();
+                        if (currentUser?.address && currentUser.address.trim()) {
+                          set.add(currentUser.address.trim());
+                        }
+                        try {
+                          if (currentUser?.id) {
+                            const key = `bookstore_saved_addresses_${currentUser.id}`;
+                            const stored: string[] = JSON.parse(localStorage.getItem(key) || "[]");
+                            stored.forEach((a) => {
+                              if (a && a.trim()) set.add(a.trim());
+                            });
+                          }
+                        } catch {}
+                        orders.forEach((o) => {
+                          if (
+                            currentUser &&
+                            (o.userId === currentUser.id || o.userEmail === currentUser.email) &&
+                            o.customerInfo?.address
+                          ) {
+                            const addr = o.customerInfo.address.trim();
+                            if (addr) set.add(addr);
+                          }
+                        });
+                        const addrList = Array.from(set);
+
+                        return (
+                          <>
+                            {addrList.length > 0 && (
+                              <div className="mb-2">
+                                <select
+                                  value={addrList.includes(customerInfo.address) ? customerInfo.address : ""}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      setCustomerInfo({
+                                        ...customerInfo,
+                                        address: e.target.value,
+                                      });
+                                    }
+                                  }}
+                                  className="w-full px-3 py-2 bg-blue-50/70 border border-blue-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer shadow-xs"
+                                >
+                                  <option value="">
+                                    -- Chọn địa chỉ đã từng nhập trước đây ({addrList.length} địa chỉ) --
+                                  </option>
+                                  {addrList.map((addr, idx) => (
+                                    <option key={idx} value={addr}>
+                                      📍 {addr === currentUser?.address ? `[Hồ sơ mặc định] ${addr}` : addr}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {/* Gợi ý chọn nhanh nơi ở */}
+                            <div className="mb-2 flex flex-wrap items-center gap-1">
+                              <span className="text-[11px] font-semibold text-slate-500">Chọn nơi ở:</span>
+                              {["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế"].map((city) => (
+                                <button
+                                  key={city}
+                                  type="button"
+                                  onClick={() => {
+                                    if (
+                                      !customerInfo.address ||
+                                      ["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế"].includes(
+                                        customerInfo.address.trim()
+                                      )
+                                    ) {
+                                      setCustomerInfo({ ...customerInfo, address: city });
+                                    } else if (!customerInfo.address.includes(city)) {
+                                      setCustomerInfo({
+                                        ...customerInfo,
+                                        address: `${customerInfo.address.trim()}, ${city}`,
+                                      });
+                                    }
+                                  }}
+                                  className={`text-[11px] px-2 py-0.5 rounded-lg border font-medium transition-all ${
+                                    customerInfo.address.includes(city)
+                                      ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                                      : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                                  }`}
+                                >
+                                  {city}
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        );
+                      })()}
+
                       <input
                         type="text"
                         required

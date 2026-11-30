@@ -181,9 +181,9 @@ export default function CategoriesTab() {
     });
   }, [categories, searchQuery]);
 
-  // Phân trang danh sách thể loại sách (mặc định 10 thể loại / trang)
+  // Phân trang danh sách thể loại sách (mặc định 12 thể loại / trang - khớp chuẩn lưới 3 cột)
   const [categoryPage, setCategoryPage] = useState<number>(1);
-  const [categoriesPerPage, setCategoriesPerPage] = useState<number>(10);
+  const [categoriesPerPage, setCategoriesPerPage] = useState<number>(12);
   useEffect(() => {
     setCategoryPage(1);
   }, [searchQuery]);
@@ -333,13 +333,14 @@ export default function CategoriesTab() {
           ))}
         </div>
 
-        {/* Thanh phân trang thể loại chuẩn 10 mục / trang */}
+        {/* Thanh phân trang thể loại chuẩn lưới 3 cột (12 thể loại / trang) */}
         <AdminPagination
           currentPage={categoryPage}
           totalPages={totalCategoryPages}
           totalItems={filteredCategories.length}
           itemsPerPage={categoriesPerPage}
           itemLabel="thể loại"
+          perPageOptions={[12, 24, 48]}
           onPageChange={setCategoryPage}
           onPerPageChange={(per) => {
             setCategoriesPerPage(per);

@@ -125,6 +125,37 @@ const isOrderPaid = (order: OrderRecord): boolean => {
   return Boolean(order.isPaid || order.status === "Hoàn tất");
 };
 
+// Cấu trúc nhóm các sản phẩm độc lập trong đơn hàng
+export interface DistinctOrderItem {
+  key: string;
+  product: Product;
+  quantity: number;
+}
+
+// Gom các sản phẩm trong đơn nếu cùng tiêu đề và cùng NXB (hoặc cùng product.id)
+export function groupDistinctOrderItems(items?: any[]): DistinctOrderItem[] {
+  if (!items || items.length === 0) return [];
+  const map = new Map<string, DistinctOrderItem>();
+  for (const it of items) {
+    if (!it || !it.product) continue;
+    const nameNorm = (it.product.name || "").trim().toLowerCase();
+    const pubNorm = (it.product.publisher || it.product.author || "").trim().toLowerCase();
+    const groupKey = `${nameNorm}___${pubNorm}`;
+
+    if (map.has(groupKey)) {
+      const existing = map.get(groupKey)!;
+      existing.quantity += (it.quantity || 1);
+    } else {
+      map.set(groupKey, {
+        key: groupKey,
+        product: it.product,
+        quantity: it.quantity || 1,
+      });
+    }
+  }
+  return Array.from(map.values());
+}
+
 // Loại tab lọc đơn mua hàng
 export type OrderTabKey = "Chờ xác nhận" | "Chờ lấy hàng" | "Chờ giao hàng" | "Đánh giá" | "all";
 
@@ -140,8 +171,14 @@ interface MyOrdersPageProps {
   onPayOrder?: (order: OrderRecord) => void;
   // Callback khi người nhận xác nhận đã nhận hàng
   onConfirmReceived?: (orderId: string) => void;
-  // Callback khi khách hàng gửi đánh giá cho đơn hàng
-  onReviewOrder?: (orderId: string, rating: number, comment: string, reviewImage?: string) => void;
+  // Callback khi khách hàng gửi đánh giá cho đơn hàng (hỗ trợ đánh giá riêng cho từng cuốn sách)
+  onReviewOrder?: (
+    orderId: string,
+    rating: number,
+    comment: string,
+    reviewImage?: string,
+    itemReviews?: Record<string, { rating: number; comment: string; imageUrl?: string }>
+  ) => void;
   // Cho phép chuyển ngay đơn từ "Chờ lấy hàng" sang "Chờ giao hàng" để test nhanh
   onTriggerPickup?: (orderId: string) => void;
   // Hủy đơn hàng ở trạng thái Chờ xác nhận
@@ -179,6 +216,10 @@ export default function MyOrdersPage({
   const [reviewSuccessMsg, setReviewSuccessMsg] = useState<string | null>(null);
   const [reviewImage, setReviewImage] = useState<string>("");
   const [isEditingReview, setIsEditingReview] = useState<boolean>(false);
+  // State đánh giá riêng cho từng cuốn sách khác nhau trong cùng một đơn hàng
+  const [orderItemReviews, setOrderItemReviews] = useState<
+    Record<string, { rating: number; comment: string; imageUrl?: string }>
+  >({});
 
   // Ticker thời gian thực để tự động mở khóa nút nhận hàng khi đến giờ giao
   const [nowTime, setNowTime] = useState<number>(Date.now());
@@ -198,6 +239,54 @@ export default function MyOrdersPage({
     const reader = new FileReader();
     reader.onload = () => {
       setReviewImage(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Cập nhật số sao riêng cho một cuốn sách trong đơn
+  const handleSetItemRating = (productId: string, rating: number) => {
+    setOrderItemReviews((prev) => ({
+      ...prev,
+      [productId]: {
+        ...(prev[productId] || { comment: "" }),
+        rating,
+      },
+    }));
+  };
+
+  // Cập nhật nội dung nhận xét riêng cho một cuốn sách trong đơn
+  const handleSetItemComment = (productId: string, comment: string) => {
+    setOrderItemReviews((prev) => ({
+      ...prev,
+      [productId]: {
+        ...(prev[productId] || { rating: 5 }),
+        comment,
+      },
+    }));
+  };
+
+  // Cập nhật ảnh chụp thực tế riêng cho một cuốn sách trong đơn
+  const handleSetItemImage = (productId: string, imageUrl: string) => {
+    setOrderItemReviews((prev) => ({
+      ...prev,
+      [productId]: {
+        ...(prev[productId] || { rating: 5, comment: "" }),
+        imageUrl,
+      },
+    }));
+  };
+
+  // Xử lý upload ảnh cho từng cuốn sách trong đơn
+  const handleItemReviewImageUpload = (productId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert("Vui lòng chọn ảnh có kích thước dưới 5MB!");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      handleSetItemImage(productId, reader.result as string);
     };
     reader.readAsDataURL(file);
   };
@@ -226,14 +315,14 @@ export default function MyOrdersPage({
   // 3. Chờ giao hàng: Đơn đang trên đường vận chuyển tới tay người nhận
   const pendingShippingCount = useMemo(() => {
     return orders.filter(
-      (o) => o.status === "Chờ giao hàng" || (o.status === "Đang giao" && !o.receivedAt)
+      (o) => o.status === "Chờ giao hàng" || o.status === "Đang giao"
     ).length;
   }, [orders]);
 
-  // 4. Đánh giá: Đơn đã nhận hàng nhưng CHƯA đánh giá. Đánh giá rồi thì KHÔNG hiện số nữa!
+  // 4. Đánh giá: Đơn ĐÃ HOÀN TẤT nhưng CHƯA đánh giá. Đang giao hàng thì KHÔNG hiển thị ở đây!
   const pendingReviewCount = useMemo(() => {
     return orders.filter(
-      (o) => (o.status === "Hoàn tất" || Boolean(o.receivedAt)) && !o.isReviewed
+      (o) => o.status === "Hoàn tất" && !o.isReviewed
     ).length;
   }, [orders]);
 
@@ -249,12 +338,10 @@ export default function MyOrdersPage({
       } else if (selectedTab === "Chờ lấy hàng") {
         matchTab = ord.status === "Chờ lấy hàng";
       } else if (selectedTab === "Chờ giao hàng") {
-        matchTab =
-          ord.status === "Chờ giao hàng" ||
-          (ord.status === "Đang giao" && !ord.receivedAt);
+        matchTab = ord.status === "Chờ giao hàng" || ord.status === "Đang giao";
       } else if (selectedTab === "Đánh giá") {
-        // Tab Đánh giá hiển thị các đơn đã nhận hàng (bao gồm cả chưa đánh giá và đã đánh giá)
-        matchTab = ord.status === "Hoàn tất" || Boolean(ord.receivedAt);
+        // Tab Đánh giá CHỈ hiển thị các đơn đã nhận hàng thành công (Hoàn tất)
+        matchTab = ord.status === "Hoàn tất";
       }
 
       // 2. Lọc theo từ khóa tìm kiếm
@@ -294,33 +381,64 @@ export default function MyOrdersPage({
     return filteredOrders.slice(startIndex, startIndex + ordersPerPage);
   }, [filteredOrders, currentPage, ordersPerPage]);
 
-  // Xử lý gửi đánh giá đơn hàng
+  // Xử lý gửi đánh giá đơn hàng (hỗ trợ đánh giá riêng cho từng cuốn sách khác nhau)
   const handleSubmitReview = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewingOrder) return;
 
+    const groups = groupDistinctOrderItems(reviewingOrder.items);
+    const ratings = groups.map((g) => orderItemReviews[g.product.id]?.rating || 5);
+    const avgRating = ratings.length > 0 ? Math.round(ratings.reduce((a, b) => a + b, 0) / ratings.length) : (reviewRating || 5);
+
+    const comments = groups
+      .map((g) => orderItemReviews[g.product.id]?.comment?.trim())
+      .filter(Boolean);
+    const summaryComment = comments.length > 0
+      ? comments.join(" | ")
+      : (reviewComment.trim() || "Sách đẹp, đóng gói rất cẩn thận, phục vụ tuyệt vời!");
+
+    const firstImage = groups.map((g) => orderItemReviews[g.product.id]?.imageUrl).find(Boolean) || reviewImage;
+
     if (onReviewOrder) {
       onReviewOrder(
         reviewingOrder.id,
-        reviewRating,
-        reviewComment.trim() || "Sách đẹp, đóng gói rất cẩn thận, phục vụ tuyệt vời!",
-        reviewImage || undefined
+        avgRating,
+        summaryComment,
+        firstImage || undefined,
+        orderItemReviews
       );
     }
 
-    setReviewSuccessMsg("Đánh giá đơn hàng thành công! Cảm ơn bạn đã để lại nhận xét.");
+    setReviewSuccessMsg("Đánh giá đơn hàng thành công! Đã lưu nhận xét riêng cho từng tác phẩm sách.");
     setTimeout(() => {
       setReviewSuccessMsg(null);
       setReviewingOrder(null);
       setReviewRating(5);
       setReviewComment("");
       setReviewImage("");
+      setOrderItemReviews({});
     }, 1500);
   };
 
-  // Mở modal đánh giá
+  // Mở modal đánh giá (nạp trước đánh giá riêng cho từng cuốn sách nếu có)
   const handleOpenReviewModal = (ord: OrderRecord) => {
     setReviewingOrder(ord);
+    const groups = groupDistinctOrderItems(ord.items);
+    const initialReviews: Record<string, { rating: number; comment: string; imageUrl?: string }> = {};
+
+    groups.forEach((g) => {
+      if (ord.itemReviews && ord.itemReviews[g.product.id]) {
+        initialReviews[g.product.id] = { ...ord.itemReviews[g.product.id] };
+      } else {
+        initialReviews[g.product.id] = {
+          rating: ord.reviewRating || 5,
+          comment: ord.reviewComment || "",
+          imageUrl: ord.reviewImage || "",
+        };
+      }
+    });
+
+    setOrderItemReviews(initialReviews);
     setReviewRating(ord.reviewRating || 5);
     setReviewComment(ord.reviewComment || "");
     setReviewImage(ord.reviewImage || "");
@@ -362,7 +480,7 @@ export default function MyOrdersPage({
         icon: Package,
       };
     }
-    if (ord.status === "Chờ giao hàng" || (ord.status === "Đang giao" && !ord.receivedAt)) {
+    if (ord.status === "Chờ giao hàng" || ord.status === "Đang giao") {
       return {
         label: "Chờ giao hàng",
         desc: "Đơn hàng đang trên đường giao tận nơi tới bạn",
@@ -371,7 +489,7 @@ export default function MyOrdersPage({
         icon: Truck,
       };
     }
-    if (ord.status === "Hoàn tất" || ord.receivedAt) {
+    if (ord.status === "Hoàn tất") {
       if (ord.isReviewed) {
         return {
           label: "Đã hoàn tất & Đã đánh giá",
@@ -715,10 +833,9 @@ export default function MyOrdersPage({
           {paginatedOrders.map((ord) => {
             const statusInfo = getOrderStatusInfo(ord);
             const StatusIcon = statusInfo.icon;
-            const isShipping =
-              ord.status === "Chờ giao hàng" || (ord.status === "Đang giao" && !ord.receivedAt);
+            const isCompleted = ord.status === "Hoàn tất";
+            const isShipping = ord.status === "Chờ giao hàng" || ord.status === "Đang giao";
             const isPickup = ord.status === "Chờ lấy hàng";
-            const isCompleted = ord.status === "Hoàn tất" || Boolean(ord.receivedAt);
             const isPaid = isOrderPaid(ord);
 
             return (
@@ -1163,307 +1280,484 @@ export default function MyOrdersPage({
       </div>
       )}
 
-      {/* MODAL ĐÁNH GIÁ SẢN PHẨM & DỊCH VỤ */}
-      {reviewingOrder && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-lg border border-slate-200 animate-in fade-in zoom-in-95 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <Star className="w-5 h-5 fill-amber-500 text-amber-500" />
+      {/* MODAL ĐÁNH GIÁ SẢN PHẨM & DỊCH VỤ (Hỗ trợ đánh giá riêng cho từng cuốn sách khác nhau) */}
+      {reviewingOrder && (() => {
+        const distinctItems = groupDistinctOrderItems(reviewingOrder.items);
+        const isMultiProduct = distinctItems.length > 1;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+            <div className="bg-white rounded-3xl max-w-xl w-full p-5 sm:p-7 shadow-lg border border-slate-200 animate-in fade-in zoom-in-95 my-8 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center space-x-2">
+                  <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                    <Star className="w-5 h-5 fill-amber-500 text-amber-500" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-black text-slate-900">
+                      {reviewingOrder.isReviewed && !isEditingReview
+                        ? `Chi Tiết Đánh Giá Đơn Hàng #${reviewingOrder.id}`
+                        : reviewingOrder.isReviewed
+                        ? `Chỉnh Sửa Đánh Giá #${reviewingOrder.id}`
+                        : `Đánh Giá Đơn Hàng #${reviewingOrder.id}`}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {reviewingOrder.isReviewed && !isEditingReview
+                        ? `Đã gửi đánh giá vào ${reviewingOrder.reviewedAt || reviewingOrder.date}`
+                        : isMultiProduct
+                        ? `Đánh giá riêng cho từng tác phẩm trong đơn (${distinctItems.length} cuốn sách)`
+                        : "Chia sẻ cảm nhận về tác phẩm sách & chất lượng dịch vụ"}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-base font-black text-slate-900">
-                    {reviewingOrder.isReviewed && !isEditingReview
-                      ? `Chi Tiết Đánh Giá Đơn Hàng #${reviewingOrder.id}`
-                      : reviewingOrder.isReviewed
-                      ? `Chỉnh Sửa Đánh Giá #${reviewingOrder.id}`
-                      : `Đánh Giá Đơn Hàng #${reviewingOrder.id}`}
-                  </h3>
+
+                <button
+                  type="button"
+                  onClick={() => setReviewingOrder(null)}
+                  className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Thông báo thành công */}
+              {reviewSuccessMsg ? (
+                <div className="py-8 text-center space-y-3">
+                  <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                  <h4 className="text-base font-bold text-slate-900">{reviewSuccessMsg}</h4>
                   <p className="text-xs text-slate-500">
-                    {reviewingOrder.isReviewed && !isEditingReview
-                      ? `Đã gửi đánh giá vào ${reviewingOrder.reviewedAt || reviewingOrder.date}`
-                      : "Chia sẻ cảm nhận về tác phẩm sách & chất lượng dịch vụ"}
+                    Đơn hàng đã được ghi nhận đánh giá và số lượng chờ đánh giá đã được cập nhật.
                   </p>
                 </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setReviewingOrder(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Thông báo thành công */}
-            {reviewSuccessMsg ? (
-              <div className="py-8 text-center space-y-3">
-                <div className="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-8 h-8" />
-                </div>
-                <h4 className="text-base font-bold text-slate-900">{reviewSuccessMsg}</h4>
-                <p className="text-xs text-slate-500">
-                  Đơn hàng đã được ghi nhận đánh giá và số lượng chờ đánh giá đã được cập nhật.
-                </p>
-              </div>
-            ) : reviewingOrder.isReviewed && !isEditingReview ? (
-              /* CHẾ ĐỘ XEM CHI TIẾT ĐÁNH GIÁ (KHI BẤM "XEM ĐÁNH GIÁ") */
-              <div className="space-y-4 pt-4 text-xs">
-                {/* Danh sách sách trong đơn */}
-                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2">
-                  <span className="text-xs font-bold text-slate-500 block">Sản phẩm trong đơn:</span>
-                  <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                    {reviewingOrder.items.map((it) => (
-                      <div key={it.product.id} className="flex items-center space-x-2">
-                        <img
-                          src={it.product.imageUrl}
-                          alt={it.product.name}
-                          className="w-8 h-10 object-cover rounded border border-slate-200"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-800 text-xs truncate">{it.product.name}</p>
-                          <p className="text-xs text-slate-500">{it.product.category}</p>
-                        </div>
+              ) : reviewingOrder.isReviewed && !isEditingReview ? (
+                /* CHẾ ĐỘ XEM CHI TIẾT ĐÁNH GIÁ (KHI BẤM "XEM ĐÁNH GIÁ") */
+                <div className="space-y-4 pt-4 text-xs">
+                  {isMultiProduct ? (
+                    /* Nhiều sách khác nhau: hiển thị chi tiết đánh giá riêng của từng cuốn */
+                    <div className="space-y-3">
+                      <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-700 font-semibold flex items-center space-x-1.5">
+                        <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span>Đơn hàng gồm {distinctItems.length} tác phẩm sách khác nhau. Dưới đây là nhận xét riêng của từng tác phẩm:</span>
                       </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Số sao đã đánh giá */}
-                <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-2xl space-y-1.5">
-                  <span className="text-xs font-bold text-amber-800 block">Chất lượng tác phẩm &amp; dịch vụ:</span>
-                  <div className="flex items-center space-x-2">
-                    <div className="flex text-amber-400">
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <Star
-                          key={s}
-                          className={`w-5 h-5 ${
-                            s <= (reviewingOrder.reviewRating || 5)
-                              ? "fill-amber-400 text-amber-400"
-                              : "text-slate-200"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="font-bold text-amber-700 text-xs">
-                      ({reviewingOrder.reviewRating || 5}/5 sao)
-                    </span>
-                    <span className="text-xs text-amber-600 font-semibold ml-auto">
-                      {reviewingOrder.reviewRating === 5 && "⭐ Tuyệt vời - Rất hài lòng"}
-                      {reviewingOrder.reviewRating === 4 && "⭐ Tốt - Hài lòng"}
-                      {reviewingOrder.reviewRating === 3 && "⭐ Bình thường - Tạm được"}
-                      {reviewingOrder.reviewRating === 2 && "⭐ Chưa hài lòng"}
-                      {reviewingOrder.reviewRating === 1 && "⭐ Rất không hài lòng"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Lời nhận xét */}
-                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-1">
-                  <span className="text-xs font-bold text-slate-500 block">Lời nhận xét của bạn:</span>
-                  <p className="text-slate-800 text-xs italic leading-relaxed">
-                    "{reviewingOrder.reviewComment || "Sách đẹp, đóng gói rất cẩn thận, phục vụ tuyệt vời!"}"
-                  </p>
-                </div>
-
-                {/* Ảnh chụp thực tế nếu có */}
-                {reviewingOrder.reviewImage ? (
-                  <div className="space-y-1">
-                    <span className="text-xs font-bold text-slate-500 block">Ảnh chụp sách thực tế:</span>
-                    <img
-                      src={reviewingOrder.reviewImage}
-                      alt="Ảnh chụp thực tế"
-                      className="w-24 h-24 object-cover rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:opacity-90 transition-opacity"
-                      onClick={() => window.open(reviewingOrder.reviewImage, "_blank")}
-                    />
-                    <p className="text-xs text-slate-500 italic">Bấm vào ảnh để xem kích thước lớn</p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 italic">Đơn hàng này chưa đính kèm ảnh thực tế.</p>
-                )}
-
-                {/* Nút thao tác của Chế độ Xem */}
-                <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setReviewingOrder(null)}
-                    className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-colors cursor-pointer text-xs"
-                  >
-                    Đóng
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsEditingReview(true)}
-                    className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl font-bold shadow-md shadow-orange-500/20 transition-all flex items-center space-x-1.5 cursor-pointer text-xs"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Chỉnh Sửa Đánh Giá</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              /* CHẾ ĐỘ ĐÁNH GIÁ MỚI HOẶC CHỈNH SỬA ĐÁNH GIÁ */
-              <form onSubmit={handleSubmitReview} className="space-y-4 pt-4 text-xs">
-                {/* Danh sách sách trong đơn */}
-                <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2">
-                  <span className="text-xs font-bold text-slate-500 block">Sản phẩm đánh giá:</span>
-                  <div className="space-y-1.5 max-h-32 overflow-y-auto pr-1">
-                    {reviewingOrder.items.map((it) => (
-                      <div key={it.product.id} className="flex items-center space-x-2">
-                        <img
-                          src={it.product.imageUrl}
-                          alt={it.product.name}
-                          className="w-8 h-10 object-cover rounded border border-slate-200"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-bold text-slate-800 text-xs truncate">{it.product.name}</p>
-                          <p className="text-xs text-slate-500">{it.product.category}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Chọn số sao tương tác */}
-                <div className="text-center py-2 space-y-2">
-                  <span className="block text-xs font-bold text-slate-700">
-                    Chất lượng tác phẩm &amp; dịch vụ giao nhận:
-                  </span>
-                  <div className="flex items-center justify-center space-x-2">
-                    {[1, 2, 3, 4, 5].map((star) => (
-                      <button
-                        key={star}
-                        type="button"
-                        onClick={() => setReviewRating(star)}
-                        className="p-1 transition-colors cursor-pointer focus:outline-none"
-                      >
-                        <Star
-                          className={`w-7 h-7 sm:w-8 sm:h-8 ${
-                            star <= reviewRating
-                              ? "text-amber-400 fill-amber-400"
-                              : "text-slate-300"
-                          }`}
-                        />
-                      </button>
-                    ))}
-                  </div>
-                  <span className="inline-block text-xs font-bold text-amber-600 bg-amber-50 px-3 py-0.5 rounded-full">
-                    {reviewRating === 5 && "⭐ Tuyệt vời - Rất hài lòng"}
-                    {reviewRating === 4 && "⭐ Tốt - Hài lòng"}
-                    {reviewRating === 3 && "⭐ Bình thường - Tạm được"}
-                    {reviewRating === 2 && "⭐ Chưa hài lòng"}
-                    {reviewRating === 1 && "⭐ Rất không hài lòng"}
-                  </span>
-                </div>
-
-                {/* Gợi ý nhận xét nhanh */}
-                <div className="space-y-1.5">
-                  <span className="text-xs text-slate-500 font-medium block">Chọn nhanh đánh giá:</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[
-                      "Sách đóng gói rất cẩn thận",
-                      "Nội dung hay & ý nghĩa",
-                      "Giao hàng nhanh",
-                      "Sách mới 100%",
-                      "Dịch vụ tuyệt vời",
-                    ].map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() =>
-                          setReviewComment((prev) => (prev ? `${prev}, ${tag}` : tag))
-                        }
-                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                      >
-                        + {tag}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Khung nhập nhận xét chi tiết */}
-                <div className="space-y-1">
-                  <label className="text-slate-700 font-bold block">
-                    Lời nhận xét của bạn:
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder="Viết cảm nhận của bạn về cuốn sách, chất lượng in ấn, thời gian giao hàng..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
-                  />
-                </div>
-
-                {/* Đính kèm ảnh chụp sách thực tế */}
-                <div className="space-y-1">
-                  <label className="text-slate-700 font-bold block text-xs">
-                    Đính kèm ảnh chụp sách thực tế (Tùy chọn):
-                  </label>
-                  {reviewImage ? (
-                    <div className="flex items-center space-x-3 p-2 bg-slate-50 rounded-xl border border-slate-200">
-                      <img
-                        src={reviewImage}
-                        alt="Ảnh đính kèm"
-                        className="w-14 h-14 object-cover rounded-lg border border-slate-200"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-slate-800">Ảnh thực tế đã sẵn sàng</p>
-                        <p className="text-xs text-slate-500 truncate">Ảnh sẽ được lưu và đồng bộ lên trang chi tiết cuốn sách</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setReviewImage("")}
-                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        title="Xóa ảnh"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
+                      {distinctItems.map((g, idx) => {
+                        const rev = reviewingOrder.itemReviews?.[g.product.id] || {
+                          rating: reviewingOrder.reviewRating || 5,
+                          comment: reviewingOrder.reviewComment,
+                          imageUrl: reviewingOrder.reviewImage,
+                        };
+                        return (
+                          <div key={g.product.id} className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
+                            <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-200/70">
+                              <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <img
+                                src={g.product.imageUrl}
+                                alt={g.product.name}
+                                className="w-9 h-11 object-cover rounded-lg border border-slate-200 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="font-bold text-slate-800 text-xs truncate">{g.product.name}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{g.product.category} {g.product.publisher ? `• ${g.product.publisher}` : ""}</p>
+                              </div>
+                              <div className="flex items-center space-x-1 shrink-0 bg-amber-50 px-2 py-1 rounded-lg border border-amber-200">
+                                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                                <span className="font-bold text-amber-700 text-xs">{rev.rating || 5}/5</span>
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              <span className="text-[11px] font-bold text-slate-500 block">Lời nhận xét:</span>
+                              <p className="text-slate-800 text-xs italic leading-relaxed">
+                                "{rev.comment || reviewingOrder.reviewComment || "Sách đẹp, đóng gói rất cẩn thận, phục vụ tuyệt vời!"}"
+                              </p>
+                            </div>
+                            {rev.imageUrl && (
+                              <div className="pt-1">
+                                <img
+                                  src={rev.imageUrl}
+                                  alt="Ảnh chụp thực tế"
+                                  className="w-16 h-16 object-cover rounded-lg border border-slate-200 shadow-xs cursor-pointer hover:opacity-90"
+                                  onClick={() => window.open(rev.imageUrl, "_blank")}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : (
-                    <label className="inline-flex items-center space-x-2 px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl cursor-pointer text-slate-700 font-semibold transition-colors text-xs">
-                      <Camera className="w-4 h-4 text-amber-600" />
-                      <span>Chụp hoặc chọn ảnh thực tế từ thiết bị (Dưới 5MB)</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleReviewImageUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-                </div>
+                    /* 1 cuốn sách duy nhất */
+                    <>
+                      <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2">
+                        <span className="text-xs font-bold text-slate-500 block">Sản phẩm trong đơn:</span>
+                        <div className="flex items-center space-x-2">
+                          <img
+                            src={distinctItems[0]?.product?.imageUrl}
+                            alt={distinctItems[0]?.product?.name}
+                            className="w-9 h-11 object-cover rounded-lg border border-slate-200"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-800 text-xs truncate">{distinctItems[0]?.product?.name}</p>
+                            <p className="text-xs text-slate-500">{distinctItems[0]?.product?.category}</p>
+                          </div>
+                        </div>
+                      </div>
 
-                {/* Nút hành động */}
-                <div className="flex items-center justify-end space-x-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (reviewingOrder.isReviewed) {
-                        setIsEditingReview(false);
-                      } else {
-                        setReviewingOrder(null);
-                      }
-                    }}
-                    className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-colors cursor-pointer"
-                  >
-                    {reviewingOrder.isReviewed ? "Hủy" : "Hủy"}
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl font-bold shadow-md shadow-orange-500/20 transition-all flex items-center space-x-1.5 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{reviewingOrder.isReviewed ? "Cập Nhật Đánh Giá" : "Gửi Đánh Giá"}</span>
-                  </button>
+                      <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-2xl space-y-1.5">
+                        <span className="text-xs font-bold text-amber-800 block">Chất lượng tác phẩm &amp; dịch vụ:</span>
+                        <div className="flex items-center space-x-2">
+                          <div className="flex text-amber-400">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <Star
+                                key={s}
+                                className={`w-5 h-5 ${
+                                  s <= (reviewingOrder.reviewRating || 5)
+                                    ? "fill-amber-400 text-amber-400"
+                                    : "text-slate-200"
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="font-bold text-amber-700 text-xs">
+                            ({reviewingOrder.reviewRating || 5}/5 sao)
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-2xl space-y-1">
+                        <span className="text-xs font-bold text-slate-500 block">Lời nhận xét của bạn:</span>
+                        <p className="text-slate-800 text-xs italic leading-relaxed">
+                          "{reviewingOrder.reviewComment || "Sách đẹp, đóng gói rất cẩn thận, phục vụ tuyệt vời!"}"
+                        </p>
+                      </div>
+
+                      {reviewingOrder.reviewImage && (
+                        <div className="space-y-1">
+                          <span className="text-xs font-bold text-slate-500 block">Ảnh chụp sách thực tế:</span>
+                          <img
+                            src={reviewingOrder.reviewImage}
+                            alt="Ảnh chụp thực tế"
+                            className="w-20 h-20 object-cover rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:opacity-90"
+                            onClick={() => window.open(reviewingOrder.reviewImage, "_blank")}
+                          />
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* Nút thao tác của Chế độ Xem */}
+                  <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setReviewingOrder(null)}
+                      className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-colors cursor-pointer text-xs"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingReview(true)}
+                      className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl font-bold shadow-md shadow-orange-500/20 transition-all flex items-center space-x-1.5 cursor-pointer text-xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Chỉnh Sửa Đánh Giá</span>
+                    </button>
+                  </div>
                 </div>
-              </form>
-            )}
+              ) : (
+                /* CHẾ ĐỘ ĐÁNH GIÁ MỚI HOẶC CHỈNH SỬA ĐÁNH GIÁ */
+                <form onSubmit={handleSubmitReview} className="space-y-4 pt-4 text-xs">
+                  {isMultiProduct ? (
+                    /* Nhiều sách: Render từng cuốn sách để khách đánh giá riêng */
+                    <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+                      <div className="p-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-blue-700 font-semibold flex items-center space-x-1.5">
+                        <Sparkles className="w-4 h-4 text-blue-600 shrink-0" />
+                        <span>Đơn hàng có {distinctItems.length} tác phẩm sách khác nhau. Bạn có thể cho điểm sao và để lại nhận xét riêng cho từng cuốn sách dưới đây:</span>
+                      </div>
+
+                      {distinctItems.map((g, idx) => {
+                        const currentItemRev = orderItemReviews[g.product.id] || { rating: 5, comment: "" };
+                        return (
+                          <div key={g.product.id} className="p-3.5 bg-slate-50/90 border border-slate-200 rounded-2xl space-y-3">
+                            <div className="flex items-center space-x-2.5 pb-2 border-b border-slate-200/70">
+                              <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {idx + 1}
+                              </span>
+                              <img
+                                src={g.product.imageUrl}
+                                alt={g.product.name}
+                                className="w-9 h-11 object-cover rounded-lg border border-slate-200 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="font-bold text-slate-800 text-xs truncate">{g.product.name}</p>
+                                <p className="text-[11px] text-slate-500 truncate">{g.product.category} {g.product.publisher ? `• ${g.product.publisher}` : ""}</p>
+                              </div>
+                            </div>
+
+                            {/* Chọn sao cho cuốn sách này */}
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-slate-700">Chất lượng tác phẩm này:</span>
+                              <div className="flex items-center space-x-1">
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                  <button
+                                    key={star}
+                                    type="button"
+                                    onClick={() => handleSetItemRating(g.product.id, star)}
+                                    className="p-0.5 focus:outline-none cursor-pointer"
+                                  >
+                                    <Star
+                                      className={`w-5 h-5 ${
+                                        star <= (currentItemRev.rating || 5)
+                                          ? "text-amber-400 fill-amber-400"
+                                          : "text-slate-300"
+                                      }`}
+                                    />
+                                  </button>
+                                ))}
+                                <span className="text-xs font-bold text-amber-600 ml-1">
+                                  ({currentItemRev.rating || 5}/5 sao)
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Gợi ý nhận xét nhanh */}
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                "Sách in rõ nét",
+                                "Nội dung rất hay",
+                                "Bìa đẹp",
+                                "Rất đáng tiền",
+                              ].map((tag) => (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => {
+                                    const prev = currentItemRev.comment || "";
+                                    handleSetItemComment(g.product.id, prev ? `${prev}, ${tag}` : tag);
+                                  }}
+                                  className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-600 rounded-md text-[11px] font-medium border border-slate-200 cursor-pointer"
+                                >
+                                  + {tag}
+                                </button>
+                              ))}
+                            </div>
+
+                            {/* Khung nhập nhận xét chi tiết */}
+                            <div>
+                              <textarea
+                                rows={2}
+                                value={currentItemRev.comment || ""}
+                                onChange={(e) => handleSetItemComment(g.product.id, e.target.value)}
+                                placeholder={`Viết cảm nhận của bạn về cuốn "${g.product.name}"...`}
+                                className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                              />
+                            </div>
+
+                            {/* Đính kèm ảnh cho cuốn sách này */}
+                            <div className="flex items-center space-x-2">
+                              {currentItemRev.imageUrl ? (
+                                <div className="flex items-center space-x-2">
+                                  <img
+                                    src={currentItemRev.imageUrl}
+                                    alt="Ảnh đính kèm"
+                                    className="w-10 h-10 object-cover rounded-lg border border-slate-200"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetItemImage(g.product.id, "")}
+                                    className="text-red-500 hover:text-red-700 text-xs font-semibold cursor-pointer"
+                                  >
+                                    Xóa ảnh
+                                  </button>
+                                </div>
+                              ) : (
+                                <label className="inline-flex items-center space-x-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer text-slate-600 font-semibold text-[11px] transition-colors">
+                                  <Camera className="w-3.5 h-3.5 text-amber-600" />
+                                  <span>Ảnh chụp sách này</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={(e) => handleItemReviewImageUpload(g.product.id, e)}
+                                    className="hidden"
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    /* 1 cuốn sách: Giao diện trực quan duy nhất */
+                    <>
+                      <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200/80 space-y-2">
+                        <span className="text-xs font-bold text-slate-500 block">Sản phẩm đánh giá:</span>
+                        <div className="flex items-center space-x-2">
+                          <img
+                            src={distinctItems[0]?.product?.imageUrl}
+                            alt={distinctItems[0]?.product?.name}
+                            className="w-9 h-11 object-cover rounded-lg border border-slate-200"
+                          />
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-800 text-xs truncate">{distinctItems[0]?.product?.name}</p>
+                            <p className="text-xs text-slate-500">{distinctItems[0]?.product?.category}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-center py-2 space-y-2">
+                        <span className="block text-xs font-bold text-slate-700">
+                          Chất lượng tác phẩm &amp; dịch vụ giao nhận:
+                        </span>
+                        <div className="flex items-center justify-center space-x-2">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              onClick={() => {
+                                setReviewRating(star);
+                                if (distinctItems[0]) handleSetItemRating(distinctItems[0].product.id, star);
+                              }}
+                              className="p-1 transition-colors cursor-pointer focus:outline-none"
+                            >
+                              <Star
+                                className={`w-7 h-7 sm:w-8 sm:h-8 ${
+                                  star <= reviewRating
+                                    ? "text-amber-400 fill-amber-400"
+                                    : "text-slate-300"
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        <span className="inline-block text-xs font-bold text-amber-600 bg-amber-50 px-3 py-0.5 rounded-full">
+                          {reviewRating === 5 && "⭐ Tuyệt vời - Rất hài lòng"}
+                          {reviewRating === 4 && "⭐ Tốt - Hài lòng"}
+                          {reviewRating === 3 && "⭐ Bình thường - Tạm được"}
+                          {reviewRating === 2 && "⭐ Chưa hài lòng"}
+                          {reviewRating === 1 && "⭐ Rất không hài lòng"}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <span className="text-xs text-slate-500 font-medium block">Chọn nhanh đánh giá:</span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            "Sách đóng gói rất cẩn thận",
+                            "Nội dung hay & ý nghĩa",
+                            "Giao hàng nhanh",
+                            "Sách mới 100%",
+                            "Dịch vụ tuyệt vời",
+                          ].map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => {
+                                const nextVal = reviewComment ? `${reviewComment}, ${tag}` : tag;
+                                setReviewComment(nextVal);
+                                if (distinctItems[0]) handleSetItemComment(distinctItems[0].product.id, nextVal);
+                              }}
+                              className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                            >
+                              + {tag}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-slate-700 font-bold block">
+                          Lời nhận xét của bạn:
+                        </label>
+                        <textarea
+                          rows={3}
+                          value={reviewComment}
+                          onChange={(e) => {
+                            setReviewComment(e.target.value);
+                            if (distinctItems[0]) handleSetItemComment(distinctItems[0].product.id, e.target.value);
+                          }}
+                          placeholder="Viết cảm nhận của bạn về cuốn sách, chất lượng in ấn, thời gian giao hàng..."
+                          className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-slate-700 font-bold block text-xs">
+                          Đính kèm ảnh chụp sách thực tế (Tùy chọn):
+                        </label>
+                        {reviewImage ? (
+                          <div className="flex items-center space-x-3 p-2 bg-slate-50 rounded-xl border border-slate-200">
+                            <img
+                              src={reviewImage}
+                              alt="Ảnh đính kèm"
+                              className="w-14 h-14 object-cover rounded-lg border border-slate-200"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-semibold text-slate-800">Ảnh thực tế đã sẵn sàng</p>
+                              <p className="text-xs text-slate-500 truncate">Ảnh sẽ được lưu và đồng bộ lên trang chi tiết cuốn sách</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewImage("");
+                                if (distinctItems[0]) handleSetItemImage(distinctItems[0].product.id, "");
+                              }}
+                              className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                              title="Xóa ảnh"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="inline-flex items-center space-x-2 px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl cursor-pointer text-slate-700 font-semibold transition-colors text-xs">
+                            <Camera className="w-4 h-4 text-amber-600" />
+                            <span>Chụp hoặc chọn ảnh thực tế từ thiết bị (Dưới 5MB)</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => {
+                                handleReviewImageUpload(e);
+                                if (distinctItems[0]) handleItemReviewImageUpload(distinctItems[0].product.id, e);
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  {/* Nút hành động */}
+                  <div className="flex items-center justify-end space-x-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (reviewingOrder.isReviewed) {
+                          setIsEditingReview(false);
+                        } else {
+                          setReviewingOrder(null);
+                        }
+                      }}
+                      className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-bold hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-xl font-bold shadow-md shadow-orange-500/20 transition-all flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{reviewingOrder.isReviewed ? "Cập Nhật Đánh Giá" : "Gửi Đánh Giá"}</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL XEM CHI TIẾT ĐƠN HÀNG DÀNH CHO KHÁCH HÀNG */}
       {selectedDetailOrder && (

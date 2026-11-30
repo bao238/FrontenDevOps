@@ -225,6 +225,13 @@ export default function ProductDetailPage({
         )
       );
       setEditingReviewId(null);
+
+      // Phát tín hiệu Real-time BroadcastChannel sang tab Admin cập nhật tức thì 0ms
+      try {
+        const channel = new BroadcastChannel("bookstore_reviews_sync");
+        channel.postMessage({ type: "REVIEW_UPDATED", reviewId, productId: product.id });
+        channel.close();
+      } catch {}
     } catch (err: any) {
       alert(err?.message || "Lỗi khi cập nhật nhận xét");
     } finally {
@@ -244,6 +251,13 @@ export default function ProductDetailPage({
         return;
       }
       setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+
+      // Phát tín hiệu Real-time BroadcastChannel sang tab Admin cập nhật tức thì 0ms
+      try {
+        const channel = new BroadcastChannel("bookstore_reviews_sync");
+        channel.postMessage({ type: "REVIEW_DELETED", reviewId, productId: product.id });
+        channel.close();
+      } catch {}
     } catch (err: any) {
       alert(err?.message || "Lỗi khi xóa nhận xét");
     }
@@ -349,6 +363,13 @@ export default function ProductDetailPage({
           reviewedAt: new Date().toLocaleDateString("vi-VN"),
         }).catch(console.error);
       }
+
+      // Phát tín hiệu Real-time BroadcastChannel sang tab Admin cập nhật tức thì 0ms
+      try {
+        const channel = new BroadcastChannel("bookstore_reviews_sync");
+        channel.postMessage({ type: "REVIEW_UPDATED", productId: product.id });
+        channel.close();
+      } catch {}
 
       setReviewContent("");
       setReviewImage("");

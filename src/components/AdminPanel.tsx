@@ -748,9 +748,9 @@ export default function AdminPanel({
   };
 
   // Tải danh sách đánh giá từ MongoDB hỗ trợ Server-Side Pagination & In-Memory Caching
-  const fetchReviews = async (page = adminReviewPage, limit = adminReviewsPerPage) => {
+  const fetchReviews = async (page = adminReviewPage, limit = adminReviewsPerPage, forceRefresh = false) => {
     const cacheKey = `${page}-${limit}-${reviewRatingFilter}-${selectedProductReviewFilter}-${debouncedReviewSearchQuery}`;
-    if (reviewPageCacheRef.current.has(cacheKey)) {
+    if (!forceRefresh && reviewPageCacheRef.current.has(cacheKey)) {
       const cached = reviewPageCacheRef.current.get(cacheKey)!;
       setReviewsList(cached.data);
       setTotalAdminReviews(cached.count);
@@ -805,6 +805,38 @@ export default function AdminPanel({
       fetchReviews(adminReviewPage, adminReviewsPerPage);
     }
   }, [adminTab, adminReviewPage, adminReviewsPerPage, reviewRatingFilter, debouncedReviewSearchQuery, selectedProductReviewFilter]);
+
+  // Hệ thống đồng bộ đánh giá Real-time cho Admin Console (BroadcastChannel & Visibility)
+  // Tự động nhận và cập nhật đánh giá mới / sửa / xóa ngay lập tức trong 0ms mà không cần load lại trang
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel("bookstore_reviews_sync");
+      channel.onmessage = (event) => {
+        if (event.data?.type === "REVIEW_UPDATED" || event.data?.type === "REVIEW_DELETED") {
+          reviewPageCacheRef.current.clear();
+          fetchReviews(adminReviewPage, adminReviewsPerPage, true);
+        }
+      };
+    } catch {
+      // ignore
+    }
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible" && adminTab === "reviews") {
+        reviewPageCacheRef.current.clear();
+        fetchReviews(adminReviewPage, adminReviewsPerPage, true);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+
+    return () => {
+      channel?.close();
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+    };
+  }, [adminReviewPage, adminReviewsPerPage, reviewRatingFilter, selectedProductReviewFilter, debouncedReviewSearchQuery, adminTab]);
 
   // Mở modal chỉnh sửa đánh giá
   const handleOpenEditReview = (rev: ReviewItem) => {

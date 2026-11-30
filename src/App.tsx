@@ -2116,13 +2116,23 @@ export default function App() {
     showToast("Đã đồng bộ lại danh sách sản phẩm từ MongoDB!");
   };
 
-  // Cập nhật trạng thái đơn hàng (Admin hoặc hệ thống)
-  const handleUpdateOrderStatus = (
+  // Cập nhật trạng thái đơn hàng (Admin hoặc hệ thống / Khách hủy đơn)
+  const handleUpdateOrderStatus = async (
     orderId: string,
     newStatus: OrderStatus,
     extraData?: any
   ) => {
-    api.updateOrderStatus(orderId, newStatus, extraData).catch(console.error);
+    try {
+      await api.updateOrderStatus(orderId, newStatus, extraData);
+      if (newStatus === "Đã hủy") {
+        showToast(`Đã hủy đơn hàng #${orderId} thành công!`);
+      } else {
+        showToast(`Đã cập nhật đơn hàng #${orderId} sang "${newStatus}"!`);
+      }
+    } catch (err: any) {
+      console.error("[App] Lỗi cập nhật trạng thái đơn hàng:", err);
+      showToast(err?.message || "Không thể cập nhật trạng thái đơn hàng. Vui lòng thử lại!");
+    }
     const updated = orders.map((ord) =>
       ord.id === orderId
         ? {
@@ -2140,6 +2150,9 @@ export default function App() {
     } catch {
       // ignore
     }
+
+    // Làm mới lại dữ liệu từ server MongoDB
+    refreshOrders();
 
     // Phát tín hiệu Real-time BroadcastChannel sang các tab khác của khách hàng (cập nhật 0ms)
     try {

@@ -623,35 +623,8 @@ export default function AdminPanel({
     };
   }, [adminOrderPage, adminOrdersPerPage, adminOrderFilter, debouncedOrderSearch, adminTab]);
 
-  // Timer tự động kiểm tra thời gian lấy hàng ở phía Admin (0ms delay):
-  // Khi đến ngày giờ lấy hàng (now >= pickupTime), đơn tự chuyển sang "Chờ giao hàng"
-  useEffect(() => {
-    const autoPickupInterval = setInterval(() => {
-      const now = Date.now();
-      let hasTransitions = false;
-      setServerOrders((prevOrders) => {
-        const next = prevOrders.map((ord) => {
-          if (ord.status === "Chờ lấy hàng" && ord.pickupTime) {
-            const pMs = new Date(ord.pickupTime).getTime();
-            if (!isNaN(pMs) && now >= pMs) {
-              hasTransitions = true;
-              onUpdateOrderStatus(ord.id, "Chờ giao hàng");
-              return { ...ord, status: "Chờ giao hàng" as AdminOrderStatus };
-            }
-          }
-          return ord;
-        });
-        return hasTransitions ? next : prevOrders;
-      });
-
-      if (hasTransitions) {
-        orderPageCacheRef.current.clear();
-        fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
-      }
-    }, 1000);
-
-    return () => clearInterval(autoPickupInterval);
-  }, [adminOrderPage, adminOrdersPerPage, onUpdateOrderStatus]);
+  // Admin toàn quyền kiểm soát và cập nhật liên tục trạng thái đơn hàng theo ý muốn
+  // (Đã loại bỏ timer tự động chuyển trạng thái để Admin chủ động điều phối)
 
   // Reset trang về 1 khi người dùng đổi bộ lọc trạng thái hoặc từ khóa tìm kiếm
   useEffect(() => {
@@ -690,8 +663,13 @@ export default function AdminPanel({
     orderId: string,
     scheduleData: { pickupTime: string; deliveryTime: string; shippingCarrier: string }
   ) => {
-    const isPastOrNow = new Date() >= new Date(scheduleData.pickupTime);
-    const targetStatus: AdminOrderStatus = isPastOrNow ? "Chờ giao hàng" : "Chờ lấy hàng";
+    const currentOrder = serverOrders.find((o) => o.id === orderId) || orders.find((o) => o.id === orderId);
+    let targetStatus: AdminOrderStatus = currentOrder?.status || "Chờ lấy hàng";
+    // Chỉ tự động đổi trạng thái khi đơn hàng ban đầu đang ở Chờ xác nhận hoặc Đang xử lý
+    if (!currentOrder || currentOrder.status === "Chờ xác nhận" || currentOrder.status === "Đang xử lý") {
+      const isPastOrNow = new Date() >= new Date(scheduleData.pickupTime);
+      targetStatus = isPastOrNow ? "Chờ giao hàng" : "Chờ lấy hàng";
+    }
     handleUpdateOrderStatusRealtime(orderId, targetStatus, scheduleData);
     setSchedulingOrder(null);
   };
@@ -2718,12 +2696,14 @@ export default function AdminPanel({
                             </div>
                           </td>
 
-                          {/* Cột 5: Trạng Thái - Hiển thị badge trạng thái chuẩn mực, không dùng droplist */}
+                          {/* Cột 5: Trạng Thái - Cho phép Admin cập nhật liên tục mọi trạng thái đơn hàng */}
                           <td className="py-3.5 px-4 text-xs align-middle">
                             <div className="flex flex-col items-center justify-center space-y-1.5">
-                              {/* Badge Trạng Thái trực quan với icon và màu chuẩn nhận diện */}
-                              <span
-                                className={`inline-flex items-center justify-center space-x-1.5 px-3 py-1.5 rounded-xl font-bold text-xs border w-full max-w-[170px] shadow-2xs ${
+                              {/* Bộ chọn trạng thái trực tiếp: Admin cập nhật tức thì bất kỳ trạng thái nào */}
+                              <select
+                                value={ord.status}
+                                onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
+                                className={`w-full max-w-[170px] px-2.5 py-1 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
                                   isDone
                                     ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                                     : isShipping
@@ -2735,15 +2715,14 @@ export default function AdminPanel({
                                     : "bg-amber-50 text-amber-800 border-amber-300"
                                 }`}
                               >
-                                {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
-                                {isShipping && <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
-                                {isPickup && <Package className="w-3.5 h-3.5 text-indigo-600 shrink-0" />}
-                                {isPendingConfirm && <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
-                                {ord.status === "Đã hủy" && <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
-                                <span className="whitespace-nowrap">{ord.status === "Hoàn tất" ? "Hoàn tất" : ord.status}</span>
-                              </span>
+                                <option value="Chờ xác nhận">Chờ xác nhận</option>
+                                <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                                <option value="Chờ giao hàng">Chờ giao hàng</option>
+                                <option value="Hoàn tất">Hoàn tất / Đã giao</option>
+                                <option value="Đã hủy">Đã hủy đơn</option>
+                              </select>
 
-                              {/* Đơn Chờ xác nhận: Nút hẹn lịch lấy & giao hàng để chuyển sang Chờ lấy hàng */}
+                              {/* Đơn Chờ xác nhận: Nút hẹn lịch lấy & giao hàng để xác nhận đơn */}
                               {isPendingConfirm && (
                                 <button
                                   type="button"
@@ -2752,38 +2731,24 @@ export default function AdminPanel({
                                   title="Chọn thời gian lấy hàng và thời gian giao hàng rồi xác nhận đơn"
                                 >
                                   <Calendar className="w-3 h-3 shrink-0" />
-                                  <span>Hẹn Lịch & Xác Nhận</span>
+                                  <span>Xác Nhận & Hẹn Lịch</span>
                                 </button>
                               )}
 
-                              {/* Hiển thị chi tiết ngày + giờ Lấy → Giao nếu đơn đã có lịch hẹn */}
-                              {(ord.pickupTime || ord.deliveryTime) && (
-                                <button
-                                  type="button"
-                                  onClick={() => setSchedulingOrder(ord)}
-                                  className="text-[10px] text-indigo-700 hover:text-indigo-900 font-semibold hover:underline flex items-center justify-center space-x-1 w-full text-center cursor-pointer max-w-[170px] px-1.5 py-0.5 rounded bg-indigo-50/70 border border-indigo-200"
-                                  title="Bấm để xem hoặc chỉnh sửa lại lịch lấy/giao hàng"
-                                >
-                                  <Clock className="w-3 h-3 shrink-0 text-indigo-500" />
-                                  <span className="truncate">
-                                    {ord.pickupTime ? new Date(ord.pickupTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : "--:--"} → {ord.deliveryTime ? new Date(ord.deliveryTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : "--:--"}
-                                  </span>
-                                </button>
-                              )}
-
-                              {/* Phím tắt thao tác nhanh nếu shipper lấy sớm hoặc giao hàng xong */}
+                              {/* Đơn Chờ lấy hàng: Nút chuyển sang Chờ giao hàng */}
                               {isPickup && (
                                 <button
                                   type="button"
                                   onClick={() => handleUpdateOrderStatusRealtime(ord.id, "Chờ giao hàng")}
-                                  className="w-full max-w-[150px] px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[10px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-colors"
-                                  title="Shipper đã lấy hàng sớm hơn dự kiến, chuyển ngay sang Chờ giao"
+                                  className="w-full max-w-[170px] px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[10.5px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-colors shadow-2xs"
+                                  title="Chuyển sang trạng thái Chờ giao hàng"
                                 >
-                                  <Truck className="w-2.5 h-2.5 shrink-0" />
-                                  <span>Shipper Đã Lấy Hàng</span>
+                                  <Truck className="w-3 h-3 shrink-0" />
+                                  <span>Chuyển Sang Giao Hàng</span>
                                 </button>
                               )}
 
+                              {/* Đơn Chờ giao hàng: Nút đánh dấu đã giao hoàn tất */}
                               {isShipping && (
                                 <button
                                   type="button"
@@ -2792,12 +2757,25 @@ export default function AdminPanel({
                                       receivedAt: new Date().toISOString(),
                                     })
                                   }
-                                  className="w-full max-w-[150px] px-2 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md text-[10px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-colors"
+                                  className="w-full max-w-[170px] px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[10.5px] font-bold flex items-center justify-center space-x-1 cursor-pointer transition-colors shadow-2xs"
                                   title="Đánh dấu đơn hàng đã giao thành công tới khách"
                                 >
-                                  <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
                                   <span>Đã Giao Thành Công</span>
                                 </button>
+                              )}
+
+                              {/* Hiển thị chi tiết ngày + giờ Lấy → Giao dạng badge thông tin (KHÔNG mở lại modal xác nhận) */}
+                              {(ord.pickupTime || ord.deliveryTime) && (
+                                <div
+                                  className="text-[10px] text-indigo-700 font-semibold flex items-center justify-center space-x-1 w-full text-center max-w-[170px] px-1.5 py-0.5 rounded bg-indigo-50/70 border border-indigo-200 select-none"
+                                  title="Lịch lấy và giao hàng của shipper"
+                                >
+                                  <Clock className="w-3 h-3 shrink-0 text-indigo-500" />
+                                  <span className="truncate">
+                                    {ord.pickupTime ? new Date(ord.pickupTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : "--:--"} → {ord.deliveryTime ? new Date(ord.deliveryTime).toLocaleString("vi-VN", { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : "--:--"}
+                                  </span>
+                                </div>
                               )}
                             </div>
                           </td>
@@ -2917,8 +2895,10 @@ export default function AdminPanel({
                             </button>
                           )}
 
-                          <span
-                            className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-bold text-xs border ${
+                          <select
+                            value={ord.status}
+                            onChange={(e) => handleUpdateOrderStatusRealtime(ord.id, e.target.value as AdminOrderStatus)}
+                            className={`px-3 py-1.5 rounded-xl font-bold text-xs border shadow-2xs cursor-pointer focus:outline-none focus:ring-1.5 focus:ring-blue-500 ${
                               isDone
                                 ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                                 : isShipping
@@ -2930,13 +2910,12 @@ export default function AdminPanel({
                                 : "bg-amber-50 text-amber-800 border-amber-300"
                             }`}
                           >
-                            {isDone && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />}
-                            {isShipping && <Truck className="w-3.5 h-3.5 text-blue-600" />}
-                            {isPickup && <Package className="w-3.5 h-3.5 text-indigo-600" />}
-                            {isPendingConfirm && <Clock className="w-3.5 h-3.5 text-amber-600" />}
-                            {ord.status === "Đã hủy" && <XCircle className="w-3.5 h-3.5 text-rose-600" />}
-                            <span>{ord.status === "Hoàn tất" ? "Hoàn tất / Đã giao" : ord.status}</span>
-                          </span>
+                            <option value="Chờ xác nhận">Chờ xác nhận</option>
+                            <option value="Chờ lấy hàng">Chờ lấy hàng</option>
+                            <option value="Chờ giao hàng">Chờ giao hàng</option>
+                            <option value="Hoàn tất">Hoàn tất / Đã giao</option>
+                            <option value="Đã hủy">Đã hủy đơn</option>
+                          </select>
 
                           <button
                             type="button"
@@ -2999,15 +2978,8 @@ export default function AdminPanel({
                           </div>
                           <div className="flex items-center space-x-2">
                             <span className="text-[11px] text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200">
-                              Tự chuyển Chờ giao khi đến giờ lấy
+                              Đã xác nhận & lên lịch vận chuyển
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setSchedulingOrder(ord)}
-                              className="text-xs text-indigo-700 hover:text-indigo-900 underline font-bold cursor-pointer"
-                            >
-                              Sửa lịch
-                            </button>
                           </div>
                         </div>
                       )}
@@ -3021,15 +2993,8 @@ export default function AdminPanel({
                           </div>
                           <div className="flex items-center space-x-2">
                             <span className="text-[11px] text-blue-700 bg-white px-2 py-0.5 rounded border border-blue-200">
-                              Mở nút nhận hàng bên người dùng khi đến giờ
+                              Đang trong quá trình giao hàng
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => setSchedulingOrder(ord)}
-                              className="text-xs text-blue-700 hover:text-blue-900 underline font-bold cursor-pointer"
-                            >
-                              Sửa lịch
-                            </button>
                           </div>
                         </div>
                       )}

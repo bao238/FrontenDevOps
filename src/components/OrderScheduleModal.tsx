@@ -139,6 +139,8 @@ export default function OrderScheduleModal({
     });
   };
 
+  const isAlreadyConfirmed = Boolean(order && order.status !== "Chờ xác nhận" && order.status !== "Đang xử lý");
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
       <div className="bg-white rounded-2xl sm:rounded-3xl max-w-xl w-full shadow-2xl border border-slate-200 flex flex-col max-h-[94vh] overflow-hidden animate-in zoom-in-95 duration-200">
@@ -150,7 +152,7 @@ export default function OrderScheduleModal({
             </div>
             <div>
               <h3 className="font-bold text-slate-900 text-base sm:text-lg flex items-center space-x-2">
-                <span>Hẹn Lịch Vận Chuyển & Xác Nhận Đơn</span>
+                <span>{isAlreadyConfirmed ? "Cập Nhật Lịch Vận Chuyển" : "Hẹn Lịch Vận Chuyển & Xác Nhận Đơn"}</span>
               </h3>
               <p className="text-xs text-slate-500">
                 Mã đơn: <strong className="font-mono text-blue-600 font-bold">#{order.id}</strong> &bull; Tổng tiền:{" "}
@@ -340,7 +342,7 @@ export default function OrderScheduleModal({
               className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold flex items-center space-x-1.5 shadow-sm transition-all text-xs cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Xác Nhận & Lên Lịch Vận Chuyển</span>
+              <span>{isAlreadyConfirmed ? "Lưu Lịch Vận Chuyển" : "Xác Nhận & Lên Lịch Vận Chuyển"}</span>
             </button>
           </div>
         </form>

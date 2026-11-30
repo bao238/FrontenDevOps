@@ -19,6 +19,8 @@ router.get('/:id/reviews', asyncHandler(productController.getProductReviews));
 
 // Khách hàng hoặc độc giả gửi đánh giá
 router.post('/:id/reviews', optionalAuth, asyncHandler(productController.addProductReview));
+// Xóa đánh giá của sản phẩm (Admin xóa tất cả, tác giả xóa đánh giá của mình)
+router.delete('/:id/reviews/:reviewId', authMiddleware, asyncHandler(productController.deleteReview));
 
 // Admin / Staff quản lý kho sách
 router.post('/', authMiddleware, requireStaff, asyncHandler(productController.createProduct));

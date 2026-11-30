@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const Review = require('../models/Review');
 const Order = require('../models/Order');
@@ -478,14 +479,39 @@ exports.addProductReview = async (req, res, next) => {
   }
 };
 
-// DELETE /api/reviews/:id
-// Admin xóa một đánh giá và tính lại điểm trung bình cho cuốn sách
+// DELETE /api/reviews/:id hoặc DELETE /api/products/:id/reviews/:reviewId
+// Xóa một đánh giá và tính lại điểm trung bình cho cuốn sách
+// Quyền: Admin / Staff xóa được bất kỳ đánh giá nào; Khách hàng chỉ có thể xóa đánh giá do chính mình viết
 exports.deleteReview = async (req, res, next) => {
   try {
-    const deleted = await Review.findOneAndDelete({ id: req.params.id });
-    if (!deleted) {
+    const reviewId = req.params.reviewId || req.params.id;
+    const query = {
+      $or: [
+        { id: reviewId },
+        ...(mongoose.Types.ObjectId.isValid(reviewId) ? [{ _id: reviewId }] : [])
+      ]
+    };
+
+    const review = await Review.findOne(query);
+    if (!review) {
       return res.status(404).json({ message: 'Không tìm thấy đánh giá cần xóa' });
     }
+
+    // 1. Quản trị viên (Admin/Staff) có toàn quyền xóa mọi đánh giá
+    const isAdminOrStaff = req.user && (req.user.role === 'admin' || req.user.role === 'staff');
+
+    // 2. Khách hàng thông thường chỉ có thể xóa đánh giá của chính mình
+    const isOwner = req.user && (
+      (review.userId && String(review.userId) === String(req.user.id)) ||
+      (review.userId && req.user._id && String(review.userId) === String(req.user._id)) ||
+      (review.author && req.user.name && review.author.trim().toLowerCase() === req.user.name.trim().toLowerCase())
+    );
+
+    if (!isAdminOrStaff && !isOwner) {
+      return res.status(403).json({ message: 'Bạn chỉ có quyền xóa đánh giá do chính mình viết.' });
+    }
+
+    const deleted = await Review.findOneAndDelete({ _id: review._id });
 
     // Cập nhật lại rating và reviewsCount cho sản phẩm tương ứng
     const remainingReviews = await Review.find({ productId: deleted.productId }).lean();

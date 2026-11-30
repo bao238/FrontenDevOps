@@ -27,7 +27,8 @@ import {
   Image,
   X,
   Filter,
-  CornerDownRight
+  CornerDownRight,
+  Trash2
 } from "lucide-react";
 
 // Ảnh bìa sách dự phòng khi liên kết ảnh bên ngoài bị lỗi hoặc 404
@@ -144,6 +145,34 @@ export default function ProductDetailPage({
         return r;
       })
     );
+  };
+
+  // Kiểm tra quyền xóa nhận xét:
+  // - Admin và Staff có quyền xóa mọi nhận xét
+  // - Người dùng thường chỉ có thể xóa nhận xét của chính bản thân mình
+  const canDeleteReview = (rev: ReviewItem) => {
+    if (!currentUser) return false;
+    if (currentUser.role === "admin" || currentUser.role === "staff") return true;
+    if (rev.userId && String(rev.userId) === String(currentUser.id)) return true;
+    if (rev.author && currentUser.name && rev.author.trim().toLowerCase() === currentUser.name.trim().toLowerCase()) return true;
+    return false;
+  };
+
+  // Xóa nhận xét trên MongoDB và cập nhật state giao diện tức thì
+  const handleDeleteReview = async (reviewId: string) => {
+    if (!window.confirm("Bạn có chắc chắn muốn xóa nhận xét này không?")) {
+      return;
+    }
+    try {
+      const res = await api.deleteReview(reviewId);
+      if (res && (res as any).error) {
+        alert((res as any).error || "Không thể xóa nhận xét");
+        return;
+      }
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    } catch (err: any) {
+      alert(err?.message || "Lỗi khi xóa nhận xét");
+    }
   };
 
   // Lọc các nhận xét hợp lệ hiển thị cho khách hàng (loại bỏ nhận xét bị Quản trị viên ẩn)
@@ -881,8 +910,8 @@ export default function ProductDetailPage({
                       </div>
                     )}
 
-                    {/* Nút bấm Hữu ích tương tác */}
-                    <div className="flex items-center space-x-4 text-xs pt-1">
+                    {/* Nút bấm Hữu ích tương tác & Nút Xóa nhận xét */}
+                    <div className="flex items-center justify-between text-xs pt-1">
                       <button
                         type="button"
                         onClick={() => handleToggleLikeReview(rev.id)}
@@ -895,6 +924,19 @@ export default function ProductDetailPage({
                         <ThumbsUp className={`w-3.5 h-3.5 ${rev.userLiked ? "fill-blue-600" : ""}`} />
                         <span>Hữu ích ({rev.likes})</span>
                       </button>
+
+                      {/* Nút Xóa Nhận Xét: Người viết chỉ xóa được của mình, Admin/Staff xóa được tất cả */}
+                      {canDeleteReview(rev) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReview(rev.id)}
+                          className="flex items-center space-x-1 text-red-600 hover:text-red-700 hover:bg-red-50 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-transparent hover:border-red-200"
+                          title={currentUser?.role === "admin" ? "Xóa nhận xét này (Quyền Admin)" : "Xóa nhận xét của bạn"}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Xóa nhận xét</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

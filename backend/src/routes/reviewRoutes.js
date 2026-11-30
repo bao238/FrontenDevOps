@@ -15,6 +15,7 @@ router.get('/', requireStaff, asyncHandler(productController.getAllReviews));
 router.put('/:id', requireStaff, asyncHandler(productController.updateReview));
 router.put('/:id/reply', requireStaff, asyncHandler(productController.replyToReview));
 router.put('/:id/moderation', requireStaff, asyncHandler(productController.updateReviewModeration));
-router.delete('/:id', requireAdmin, asyncHandler(productController.deleteReview));
+// Cho phép cả Admin và người dùng xóa đánh giá (phân quyền chi tiết trong deleteReview controller)
+router.delete('/:id', asyncHandler(productController.deleteReview));
 
 module.exports = router;

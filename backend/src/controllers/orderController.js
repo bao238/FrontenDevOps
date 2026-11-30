@@ -365,8 +365,21 @@ exports.updateOrderStatus = async (req, res, next) => {
       if (!isOrderOwner(existingOrder, req.user)) {
         return res.status(403).json({ message: 'Bạn không có quyền cập nhật đơn hàng của người khác' });
       }
-      if (req.body.status !== undefined && req.body.status !== existingOrder.status && req.body.status !== 'Hoàn tất') {
-        return res.status(403).json({ message: 'Khách hàng chỉ được phép xác nhận đã nhận hàng hoặc đánh giá đơn' });
+      if (req.body.status !== undefined && req.body.status !== existingOrder.status) {
+        // Khách hàng được phép:
+        // 1. Hủy đơn khi đơn hàng đang ở trạng thái Chờ xác nhận hoặc Đang xử lý
+        // 2. Xác nhận đã nhận hàng (Hoàn tất) khi đơn hàng đang ở trạng thái Chờ giao hàng hoặc Đang giao
+        const isCancelling = req.body.status === 'Đã hủy' && (
+          existingOrder.status === 'Chờ xác nhận' || existingOrder.status === 'Đang xử lý'
+        );
+        const isConfirmingReceived = req.body.status === 'Hoàn tất' && (
+          existingOrder.status === 'Chờ giao hàng' || existingOrder.status === 'Đang giao'
+        );
+        if (!isCancelling && !isConfirmingReceived) {
+          return res.status(403).json({
+            message: 'Khách hàng chỉ được phép hủy đơn khi đơn ở trạng thái Chờ xác nhận, hoặc xác nhận đã nhận hàng khi đang giao hàng'
+          });
+        }
       }
     }
 
@@ -390,12 +403,26 @@ exports.updateOrderStatus = async (req, res, next) => {
       { new: true }
     );
 
-    // Nếu đơn hàng bị hủy, hoàn lại lượt sử dụng cho mã giảm giá trong MongoDB
-    if (req.body.status === 'Đã hủy' && existingOrder.status !== 'Đã hủy' && existingOrder.couponCode) {
-      await Coupon.findOneAndUpdate(
-        { code: existingOrder.couponCode, usedCount: { $gt: 0 } },
-        { $inc: { usedCount: -1 } }
-      );
+    // Nếu đơn hàng bị hủy, hoàn lại lượt sử dụng cho mã giảm giá và hoàn trả số lượng tồn kho trong MongoDB
+    if (req.body.status === 'Đã hủy' && existingOrder.status !== 'Đã hủy') {
+      if (existingOrder.couponCode) {
+        await Coupon.findOneAndUpdate(
+          { code: existingOrder.couponCode, usedCount: { $gt: 0 } },
+          { $inc: { usedCount: -1 } }
+        );
+      }
+      if (Array.isArray(existingOrder.items) && existingOrder.items.length > 0) {
+        for (const it of existingOrder.items) {
+          const prodId = it.product?.id;
+          const qty = Number(it.quantity) || 1;
+          if (prodId) {
+            await Product.findOneAndUpdate(
+              { id: prodId },
+              { $inc: { stockQuantity: qty } }
+            );
+          }
+        }
+      }
     }
 
     // Tự động gửi thông báo cập nhật tiến độ đơn hàng chuẩn hóa cho khách hàng

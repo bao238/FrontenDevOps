@@ -793,20 +793,9 @@ export default function MyOrdersPage({
                     </div>
 
                     <div className="flex items-center space-x-2">
-                      <span className="text-[11px] text-indigo-700 bg-white px-2 py-0.5 rounded border border-indigo-200">
-                        Tự chuyển Chờ giao khi đến giờ lấy
+                      <span className="text-[11px] text-indigo-700 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 font-medium">
+                        Shipper đang điều phối lấy kiện hàng
                       </span>
-                      {/* Nút test chuyển nhanh sang chờ giao hàng nếu không muốn chờ timer */}
-                      {onTriggerPickup && (
-                        <button
-                          type="button"
-                          onClick={() => onTriggerPickup(ord.id)}
-                          className="text-[11px] font-bold text-indigo-700 bg-white hover:bg-indigo-100 border border-indigo-300 px-2 py-0.5 rounded transition-colors cursor-pointer"
-                          title="Chuyển ngay sang trạng thái Chờ Giao Hàng để kiểm tra"
-                        >
-                          ⚡ Lấy Ngay
-                        </button>
-                      )}
                     </div>
                   </div>
                 )}

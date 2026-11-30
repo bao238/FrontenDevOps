@@ -227,10 +227,20 @@ exports.getProductById = async (req, res, next) => {
       return res.status(404).json({ message: 'Không tìm thấy sản phẩm trong cơ sở dữ liệu' });
     }
 
-    // Lấy danh sách đánh giá thực tế từ bảng reviews và tính rating chuẩn xác
-    const reviews = await Review.find({ productId: { $in: [product.id, ...possibleIds] } })
+    // Lấy danh sách đánh giá thực tế từ bảng reviews và tính rating chuẩn xác (khử trùng lặp)
+    const rawReviews = await Review.find({ productId: { $in: [product.id, ...possibleIds] } })
       .sort({ createdAt: -1 })
       .lean();
+
+    const seenReviewKeys = new Set();
+    const reviews = [];
+    for (const r of (rawReviews || [])) {
+      const key = r.id || `${r.userId || r.author}_${r.content}`;
+      if (!seenReviewKeys.has(key)) {
+        seenReviewKeys.add(key);
+        reviews.push(r);
+      }
+    }
 
     product.reviews = reviews;
     product.reviewsCount = reviews.length;
@@ -381,7 +391,7 @@ exports.getAllReviews = async (req, res, next) => {
 };
 
 // GET /api/products/:id/reviews
-// Lấy danh sách đánh giá của một cuốn sách cụ thể (Hỗ trợ tra cứu linh hoạt theo ID và tự động đảm bảo luôn có bài nhận xét)
+// Lấy danh sách đánh giá của một cuốn sách cụ thể (khử trùng lặp bản ghi)
 exports.getProductReviews = async (req, res, next) => {
   try {
     const rawId = req.params.id;
@@ -392,9 +402,20 @@ exports.getProductReviews = async (req, res, next) => {
       possibleIds.push(rawId.replace('prod-bulk-', 'prod-bulk-extra-'));
     }
 
-    let reviews = await Review.find({ productId: { $in: possibleIds } }).sort({ createdAt: -1 }).lean();
+    let rawReviews = await Review.find({ productId: { $in: possibleIds } }).sort({ createdAt: -1 }).lean();
 
-    return res.json({ source: 'mongodb', count: reviews ? reviews.length : 0, data: reviews || [] });
+    // Khử trùng lặp: nếu cùng userId & content hoặc author & content, chỉ lấy đánh giá mới nhất
+    const uniqueReviews = [];
+    const seen = new Set();
+    for (const r of (rawReviews || [])) {
+      const key = r.id || `${r.userId || r.author}_${r.content}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueReviews.push(r);
+      }
+    }
+
+    return res.json({ source: 'mongodb', count: uniqueReviews.length, data: uniqueReviews });
   } catch (err) {
     return next(err);
   }
@@ -447,29 +468,59 @@ exports.addProductReview = async (req, res, next) => {
       });
     }
 
-    // Tạo bản ghi mới trong bảng riêng Review với Khóa ngoại productId và userId
-    const newReview = await Review.create({
-      id: `rev-${Date.now()}`,
-      productId: product.id,
-      userId: userIdentifier,
-      author: String(author).trim(),
-      rating: Math.min(5, Math.max(1, Number(rating) || 5)),
-      date: 'Vừa xong',
-      content: String(content).trim(),
-      verified: true,
-      likes: 0,
-      imageUrl: imageUrl || null
+    // Kiểm tra xem khách hàng này đã từng đánh giá sản phẩm này chưa
+    const existingReview = await Review.findOne({
+      productId: { $in: [product.id, ...possibleIds] },
+      $or: [
+        { userId: userIdentifier },
+        ...(author ? [{ author: String(author).trim() }] : [])
+      ]
     });
 
-    // Lấy tất cả review của sản phẩm để tính lại rating và reviewsCount
-    const allReviews = await Review.find({ productId: { $in: [product.id, ...possibleIds] } }).sort({ createdAt: -1 }).lean();
+    let newReview;
+    if (existingReview) {
+      // Đã từng đánh giá -> Cập nhật lại đánh giá hiện có thay vì tạo bản ghi lặp
+      existingReview.rating = Math.min(5, Math.max(1, Number(rating) || 5));
+      existingReview.content = String(content).trim();
+      if (imageUrl !== undefined) existingReview.imageUrl = imageUrl || null;
+      existingReview.date = 'Đã chỉnh sửa';
+      await existingReview.save();
+      newReview = existingReview;
+    } else {
+      // Tạo bản ghi mới trong bảng riêng Review với Khóa ngoại productId và userId
+      newReview = await Review.create({
+        id: `rev-${Date.now()}`,
+        productId: product.id,
+        userId: userIdentifier,
+        author: String(author).trim(),
+        rating: Math.min(5, Math.max(1, Number(rating) || 5)),
+        date: 'Vừa xong',
+        content: String(content).trim(),
+        verified: true,
+        likes: 0,
+        imageUrl: imageUrl || null
+      });
+    }
+
+    // Lấy tất cả review của sản phẩm để tính lại rating và reviewsCount (khử trùng lặp)
+    const rawAllReviews = await Review.find({ productId: { $in: [product.id, ...possibleIds] } }).sort({ createdAt: -1 }).lean();
+    const seenKeys = new Set();
+    const allReviews = [];
+    for (const r of rawAllReviews) {
+      const key = r.id || `${r.userId || r.author}_${r.content}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        allReviews.push(r);
+      }
+    }
+
     product.reviewsCount = allReviews.length;
     const totalRating = allReviews.reduce((sum, r) => sum + (r.rating || 5), 0);
-    product.rating = Number((totalRating / allReviews.length).toFixed(1));
+    product.rating = allReviews.length > 0 ? Number((totalRating / allReviews.length).toFixed(1)) : 0;
     await product.save();
 
-    return res.status(201).json({
-      message: 'Thêm đánh giá thành công vào collection reviews trên MongoDB',
+    return res.status(existingReview ? 200 : 201).json({
+      message: existingReview ? 'Cập nhật đánh giá thành công trên MongoDB' : 'Thêm đánh giá thành công vào collection reviews trên MongoDB',
       data: newReview,
       newReview,
       allReviews
@@ -533,24 +584,58 @@ exports.deleteReview = async (req, res, next) => {
   }
 };
 
-// PUT /api/reviews/:id
-// Admin chỉnh sửa nội dung hoặc điểm số đánh giá
+// PUT /api/reviews/:id hoặc PUT /api/products/:id/reviews/:reviewId
+// Chỉnh sửa nội dung hoặc điểm số đánh giá
+// Quyền: Admin / Staff sửa được tất cả; Khách hàng chỉ có quyền sửa đánh giá của chính mình
 exports.updateReview = async (req, res, next) => {
   try {
-    const { author, rating, content, imageUrl } = req.body;
-    const review = await Review.findOne({ id: req.params.id });
+    const reviewId = req.params.reviewId || req.params.id;
+    const query = {
+      $or: [
+        { id: reviewId },
+        ...(mongoose.Types.ObjectId.isValid(reviewId) ? [{ _id: reviewId }] : [])
+      ]
+    };
+
+    const review = await Review.findOne(query);
     if (!review) {
       return res.status(404).json({ message: 'Không tìm thấy đánh giá trong MongoDB' });
     }
 
-    if (author) review.author = String(author).trim();
+    // 1. Quản trị viên (Admin/Staff) có toàn quyền sửa mọi đánh giá
+    const isAdminOrStaff = req.user && (req.user.role === 'admin' || req.user.role === 'staff');
+
+    // 2. Khách hàng thông thường chỉ có thể sửa đánh giá của chính mình
+    const isOwner = req.user && (
+      (review.userId && String(review.userId) === String(req.user.id)) ||
+      (review.userId && req.user._id && String(review.userId) === String(req.user._id)) ||
+      (review.author && req.user.name && review.author.trim().toLowerCase() === req.user.name.trim().toLowerCase())
+    );
+
+    if (!isAdminOrStaff && !isOwner) {
+      return res.status(403).json({ message: 'Bạn chỉ có quyền chỉnh sửa đánh giá do chính mình viết.' });
+    }
+
+    const { author, rating, content, imageUrl } = req.body;
+    if (author && isAdminOrStaff) review.author = String(author).trim();
     if (rating !== undefined) review.rating = Math.min(5, Math.max(1, Number(rating)));
     if (content) review.content = String(content).trim();
     if (imageUrl !== undefined) review.imageUrl = imageUrl || null;
+    review.date = 'Đã chỉnh sửa';
     await review.save();
 
-    // Cập nhật lại rating và reviewsCount cho sản phẩm liên quan
-    const allReviews = await Review.find({ productId: review.productId }).lean();
+    // Cập nhật lại rating và reviewsCount cho sản phẩm liên quan (khử trùng lặp)
+    const rawAll = await Review.find({ productId: review.productId }).lean();
+    const seenKeys = new Set();
+    const allReviews = [];
+    for (const r of rawAll) {
+      const key = r.id || `${r.userId || r.author}_${r.content}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        allReviews.push(r);
+      }
+    }
+
     const product = await Product.findOne({ id: review.productId });
     if (product) {
       product.reviewsCount = allReviews.length;

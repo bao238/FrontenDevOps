@@ -28,7 +28,9 @@ import {
   X,
   Filter,
   CornerDownRight,
-  Trash2
+  Trash2,
+  MoreVertical,
+  Pencil
 } from "lucide-react";
 
 // Ảnh bìa sách dự phòng khi liên kết ảnh bên ngoài bị lỗi hoặc 404
@@ -147,15 +149,87 @@ export default function ProductDetailPage({
     );
   };
 
-  // Kiểm tra quyền xóa nhận xét:
-  // - Admin và Staff có quyền xóa mọi nhận xét
-  // - Người dùng thường chỉ có thể xóa nhận xét của chính bản thân mình
-  const canDeleteReview = (rev: ReviewItem) => {
+  // Kiểm tra quyền chỉnh sửa / xóa nhận xét:
+  // - Admin và Staff có quyền thao tác trên mọi nhận xét
+  // - Người dùng thường chỉ có thể chỉnh sửa / xóa nhận xét của chính bản thân mình
+  const canModifyReview = (rev: ReviewItem) => {
     if (!currentUser) return false;
     if (currentUser.role === "admin" || currentUser.role === "staff") return true;
     if (rev.userId && String(rev.userId) === String(currentUser.id)) return true;
     if (rev.author && currentUser.name && rev.author.trim().toLowerCase() === currentUser.name.trim().toLowerCase()) return true;
     return false;
+  };
+
+  // State menu 3 chấm dọc cho từng nhận xét
+  const [activeMenuReviewId, setActiveMenuReviewId] = useState<string | null>(null);
+
+  // State chỉnh sửa nhận xét trực tiếp
+  const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState("");
+  const [editRating, setEditRating] = useState(5);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+
+  // Đóng dropdown menu khi click chuột ra ngoài
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      if (!target.closest(".review-actions-menu")) {
+        setActiveMenuReviewId(null);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  // Bắt đầu chỉnh sửa nhận xét
+  const handleStartEdit = (rev: ReviewItem) => {
+    setEditingReviewId(rev.id);
+    setEditContent(rev.content);
+    setEditRating(rev.rating);
+    setActiveMenuReviewId(null);
+  };
+
+  // Hủy chỉnh sửa nhận xét
+  const handleCancelEdit = () => {
+    setEditingReviewId(null);
+    setEditContent("");
+    setEditRating(5);
+  };
+
+  // Lưu chỉnh sửa nhận xét
+  const handleSaveEdit = async (reviewId: string) => {
+    if (!editContent.trim()) {
+      alert("Vui lòng nhập nội dung nhận xét");
+      return;
+    }
+    setIsSavingEdit(true);
+    try {
+      const res = await api.updateReview(reviewId, {
+        rating: editRating,
+        content: editContent.trim(),
+      });
+      if (res && (res as any).error) {
+        alert((res as any).error || "Không thể cập nhật nhận xét");
+        return;
+      }
+      setReviews((prev) =>
+        prev.map((r) =>
+          r.id === reviewId
+            ? {
+                ...r,
+                rating: editRating,
+                content: editContent.trim(),
+                date: "Đã chỉnh sửa",
+              }
+            : r
+        )
+      );
+      setEditingReviewId(null);
+    } catch (err: any) {
+      alert(err?.message || "Lỗi khi cập nhật nhận xét");
+    } finally {
+      setIsSavingEdit(false);
+    }
   };
 
   // Xóa nhận xét trên MongoDB và cập nhật state giao diện tức thì
@@ -177,22 +251,37 @@ export default function ProductDetailPage({
 
   // Lọc các nhận xét hợp lệ hiển thị cho khách hàng (loại bỏ nhận xét bị Quản trị viên ẩn)
   const visibleReviews = reviews.filter((r) => r.moderationStatus !== "hidden");
-  const hasReviews = visibleReviews.length > 0;
+
+  // Khử trùng lặp nhận xét theo ID và theo (userId + nội dung) hoặc (tác giả + nội dung)
+  const uniqueVisibleReviews = React.useMemo(() => {
+    const seen = new Set<string>();
+    const result: ReviewItem[] = [];
+    for (const r of visibleReviews) {
+      const key = r.id || `${r.userId || r.author}_${r.content}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(r);
+      }
+    }
+    return result;
+  }, [visibleReviews]);
+
+  const hasReviews = uniqueVisibleReviews.length > 0;
 
   const currentReviewsCount = isReviewsLoaded
-    ? (hasReviews ? visibleReviews.length : (typeof product.reviewsCount === "number" && product.reviewsCount > 0 ? product.reviewsCount : 0))
+    ? (hasReviews ? uniqueVisibleReviews.length : (typeof product.reviewsCount === "number" && product.reviewsCount > 0 ? product.reviewsCount : 0))
     : (hasReviews
-        ? visibleReviews.length
+        ? uniqueVisibleReviews.length
         : (typeof product.reviewsCount === "number" && product.reviewsCount > 0 ? product.reviewsCount : 0));
 
   const currentRating = hasReviews
-    ? Number((visibleReviews.reduce((acc, r) => acc + (r.rating || 5), 0) / visibleReviews.length).toFixed(1))
+    ? Number((uniqueVisibleReviews.reduce((acc, r) => acc + (r.rating || 5), 0) / uniqueVisibleReviews.length).toFixed(1))
     : (currentReviewsCount > 0 && typeof product.rating === "number" && product.rating > 0
         ? Number(product.rating.toFixed(1))
         : 0);
 
   // Lọc danh sách nhận xét theo tiêu chí người dùng chọn
-  const filteredReviewsList = visibleReviews.filter((r) => {
+  const filteredReviewsList = uniqueVisibleReviews.filter((r) => {
     if (reviewFilter === "all") return true;
     if (reviewFilter === 5) return r.rating === 5;
     if (reviewFilter === 4) return r.rating === 4;
@@ -859,20 +948,72 @@ export default function ProductDetailPage({
                       <span className="text-xs text-slate-500">{rev.date}</span>
                     </div>
 
-                    <div className="flex text-amber-400">
-                      {[1, 2, 3, 4, 5].map((s) => (
-                        <Star
-                          key={s}
-                          className={`w-3.5 h-3.5 ${
-                            s <= rev.rating ? "fill-amber-400 text-amber-400" : "text-slate-300"
-                          }`}
+                    {/* Hiển thị nội dung hoặc Form chỉnh sửa nhận xét inline */}
+                    {editingReviewId === rev.id ? (
+                      <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl space-y-3 mt-1.5 animate-in fade-in">
+                        <div className="flex items-center space-x-2">
+                          <span className="text-xs font-semibold text-slate-700">Đánh giá sao:</span>
+                          <div className="flex text-amber-400 space-x-1">
+                            {[1, 2, 3, 4, 5].map((s) => (
+                              <button
+                                type="button"
+                                key={s}
+                                onClick={() => setEditRating(s)}
+                                className="cursor-pointer hover:scale-110 transition-transform"
+                              >
+                                <Star
+                                  className={`w-4 h-4 ${
+                                    s <= editRating ? "fill-amber-400 text-amber-400" : "text-slate-300"
+                                  }`}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <textarea
+                          value={editContent}
+                          onChange={(e) => setEditContent(e.target.value)}
+                          rows={3}
+                          className="w-full p-2.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder="Nhập nội dung chỉnh sửa nhận xét..."
                         />
-                      ))}
-                    </div>
+                        <div className="flex items-center justify-end space-x-2">
+                          <button
+                            type="button"
+                            onClick={handleCancelEdit}
+                            disabled={isSavingEdit}
+                            className="px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-200 bg-slate-100 rounded-lg font-semibold transition-colors cursor-pointer"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSaveEdit(rev.id)}
+                            disabled={isSavingEdit}
+                            className="px-3 py-1.5 text-xs text-white bg-blue-600 hover:bg-blue-700 rounded-lg font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {isSavingEdit ? "Đang lưu..." : "Lưu thay đổi"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex text-amber-400">
+                          {[1, 2, 3, 4, 5].map((s) => (
+                            <Star
+                              key={s}
+                              className={`w-3.5 h-3.5 ${
+                                s <= rev.rating ? "fill-amber-400 text-amber-400" : "text-slate-300"
+                              }`}
+                            />
+                          ))}
+                        </div>
 
-                    <p className="text-slate-700 leading-relaxed max-w-prose">
-                      {rev.content}
-                    </p>
+                        <p className="text-slate-700 leading-relaxed max-w-prose">
+                          {rev.content}
+                        </p>
+                      </>
+                    )}
 
                     {/* Hiển thị ảnh chụp sách thực tế nếu có */}
                     {rev.imageUrl && (
@@ -910,7 +1051,7 @@ export default function ProductDetailPage({
                       </div>
                     )}
 
-                    {/* Nút bấm Hữu ích tương tác & Nút Xóa nhận xét */}
+                    {/* Nút bấm Hữu ích tương tác & Nút 3 chấm dọc (Chỉnh sửa / Xóa nhận xét) */}
                     <div className="flex items-center justify-between text-xs pt-1">
                       <button
                         type="button"
@@ -925,17 +1066,43 @@ export default function ProductDetailPage({
                         <span>Hữu ích ({rev.likes})</span>
                       </button>
 
-                      {/* Nút Xóa Nhận Xét: Người viết chỉ xóa được của mình, Admin/Staff xóa được tất cả */}
-                      {canDeleteReview(rev) && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteReview(rev.id)}
-                          className="flex items-center space-x-1 text-red-600 hover:text-red-700 hover:bg-red-50 px-2.5 py-1 rounded-lg transition-colors cursor-pointer border border-transparent hover:border-red-200"
-                          title={currentUser?.role === "admin" ? "Xóa nhận xét này (Quyền Admin)" : "Xóa nhận xét của bạn"}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Xóa nhận xét</span>
-                        </button>
+                      {/* Nút 3 chấm dọc mở menu Chỉnh sửa & Xóa bình luận */}
+                      {canModifyReview(rev) && (
+                        <div className="relative review-actions-menu">
+                          <button
+                            type="button"
+                            onClick={() => setActiveMenuReviewId(activeMenuReviewId === rev.id ? null : rev.id)}
+                            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer border border-transparent hover:border-slate-200"
+                            title="Tùy chọn nhận xét"
+                          >
+                            <MoreVertical className="w-4 h-4" />
+                          </button>
+
+                          {/* Menu Dropdown Chỉnh sửa & Xóa */}
+                          {activeMenuReviewId === rev.id && (
+                            <div className="absolute right-0 bottom-full mb-1.5 w-44 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-30 animate-in fade-in zoom-in-95">
+                              <button
+                                type="button"
+                                onClick={() => handleStartEdit(rev)}
+                                className="w-full text-left px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-600 flex items-center space-x-2 transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                                <span>Chỉnh sửa bình luận</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveMenuReviewId(null);
+                                  handleDeleteReview(rev.id);
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center space-x-2 transition-colors cursor-pointer border-t border-slate-100"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                                <span>Xóa bình luận</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

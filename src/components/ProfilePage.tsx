@@ -27,6 +27,74 @@ import {
 import { UserProfile, OrderRecord } from "../App";
 import { OrderTabKey } from "./MyOrdersPage";
 import { api } from "../services/api";
+import { SearchableSelect } from "./SearchableSelect";
+
+// Danh sách 63 Tỉnh / Thành phố Việt Nam phục vụ droplist chọn nơi ở
+const VIETNAM_PROVINCES: string[] = [
+  "Đà Nẵng",
+  "Hà Nội",
+  "TP. Hồ Chí Minh",
+  "Cần Thơ",
+  "Hải Phòng",
+  "Huế",
+  "An Giang",
+  "Bà Rịa - Vũng Tàu",
+  "Bắc Giang",
+  "Bắc Kạn",
+  "Bạc Liêu",
+  "Bắc Ninh",
+  "Bến Tre",
+  "Bình Định",
+  "Bình Dương",
+  "Bình Phước",
+  "Bình Thuận",
+  "Cà Mau",
+  "Cao Bằng",
+  "Đắk Lắk",
+  "Đắk Nông",
+  "Điện Biên",
+  "Đồng Nai",
+  "Đồng Tháp",
+  "Gia Lai",
+  "Hà Giang",
+  "Hà Nam",
+  "Hà Tĩnh",
+  "Hải Dương",
+  "Hậu Giang",
+  "Hòa Bình",
+  "Hưng Yên",
+  "Khánh Hòa",
+  "Kiên Giang",
+  "Kon Tum",
+  "Lai Châu",
+  "Lâm Đồng",
+  "Lạng Sơn",
+  "Lào Cai",
+  "Long An",
+  "Nam Định",
+  "Nghệ An",
+  "Ninh Bình",
+  "Ninh Thuận",
+  "Phú Thọ",
+  "Phú Yên",
+  "Quảng Bình",
+  "Quảng Nam",
+  "Quảng Ngãi",
+  "Quảng Ninh",
+  "Quảng Trị",
+  "Sóc Trăng",
+  "Sơn La",
+  "Tây Ninh",
+  "Thái Bình",
+  "Thái Nguyên",
+  "Thanh Hóa",
+  "Tiền Giang",
+  "Trà Vinh",
+  "Tuyên Quang",
+  "Vĩnh Long",
+  "Vĩnh Phúc",
+  "Yên Bái"
+];
 
 interface ProfilePageProps {
   currentUser: UserProfile | null;
@@ -69,6 +137,38 @@ export default function ProfilePage({
   const [email, setEmail] = useState(currentUser?.email || "");
   const [phone, setPhone] = useState(currentUser?.phone || "");
   const [address, setAddress] = useState(currentUser?.address || "");
+  // Tự động nhận diện Tỉnh / Thành phố đang ở từ địa chỉ hiện tại
+  const matchedProvince =
+    VIETNAM_PROVINCES.find((prov) =>
+      address.toLowerCase().includes(prov.toLowerCase())
+    ) || "";
+
+  // Hàm cập nhật Tỉnh / Thành phố vào ô địa chỉ chi tiết một cách thông minh
+  const handleSelectProvince = (province: string) => {
+    if (!province) return;
+    const trimmed = address.trim();
+    if (!trimmed) {
+      setAddress(province);
+      return;
+    }
+    const existingMatched = VIETNAM_PROVINCES.find((p) =>
+      trimmed.toLowerCase().includes(p.toLowerCase())
+    );
+    if (existingMatched) {
+      if (trimmed.toLowerCase() === existingMatched.toLowerCase()) {
+        setAddress(province);
+      } else {
+        const regex = new RegExp(`(,\\s*)?${existingMatched.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
+        if (regex.test(trimmed)) {
+          setAddress(trimmed.replace(regex, `, ${province}`).replace(/^,\s*/, ""));
+        } else if (!trimmed.toLowerCase().includes(province.toLowerCase())) {
+          setAddress(`${trimmed}, ${province}`);
+        }
+      }
+    } else {
+      setAddress(`${trimmed}, ${province}`);
+    }
+  };
   const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || "");
   const [avatarUploadError, setAvatarUploadError] = useState<string | null>(null);
   const [isSavedSuccess, setIsSavedSuccess] = useState(false);
@@ -645,38 +745,36 @@ export default function ProfilePage({
                   </span>
                 </div>
 
-                {/* Chọn nhanh nơi ở / Tỉnh - Thành phố */}
-                <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-slate-500">Chọn nhanh nơi ở:</span>
-                  {[
-                    "Đà Nẵng",
-                    "Hà Nội",
-                    "TP. Hồ Chí Minh",
-                    "Cần Thơ",
-                    "Hải Phòng",
-                    "Huế",
-                    "Nha Trang",
-                    "Đà Lạt",
-                  ].map((city) => (
-                    <button
-                      key={city}
-                      type="button"
-                      onClick={() => {
-                        if (!address || ["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế", "Nha Trang", "Đà Lạt"].includes(address.trim())) {
-                          setAddress(city);
-                        } else if (!address.includes(city)) {
-                          setAddress(`${address.trim()}, ${city}`);
-                        }
-                      }}
-                      className={`text-[11px] px-2 py-0.5 rounded-lg border font-medium transition-all ${
-                        address.includes(city)
-                          ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                          : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      {city}
-                    </button>
-                  ))}
+                {/* Droplist chọn Tỉnh / Thành phố đang ở (63 tỉnh thành, hỗ trợ tìm nhanh) */}
+                <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                  <div className="sm:col-span-5">
+                    <SearchableSelect
+                      value={matchedProvince}
+                      onChange={handleSelectProvince}
+                      options={VIETNAM_PROVINCES}
+                      placeholder="-- Chọn Tỉnh / Thành phố --"
+                      searchPlaceholder="Tìm tỉnh / thành phố..."
+                      hideAllOption
+                      triggerClassName="bg-slate-50 border-slate-200 rounded-xl py-2 px-3 text-xs font-semibold"
+                    />
+                  </div>
+                  <div className="sm:col-span-7 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500">Chọn nhanh:</span>
+                    {["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế"].map((city) => (
+                      <button
+                        key={city}
+                        type="button"
+                        onClick={() => handleSelectProvince(city)}
+                        className={`text-[11px] px-2 py-0.5 rounded-lg border font-medium transition-all cursor-pointer ${
+                          address.toLowerCase().includes(city.toLowerCase())
+                            ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+                        }`}
+                      >
+                        {city}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="relative">

@@ -151,10 +151,12 @@ exports.getProducts = async (req, res, next) => {
     const selectFields = isLite ? '-ebookContent -description -specs' : '-ebookContent';
 
     // 3 & 4. Thực thi song song (Parallel Execution) chỉ đếm và tải đúng 1 trang hiện tại, bỏ qua các truy vấn thống kê thừa khi chuyển trang cửa hàng
-    const totalCountPromise = hasFilter ? Product.countDocuments(query) : Product.estimatedDocumentCount();
-    const totalAllPromise = hasFilter
-      ? (includeStats ? Product.estimatedDocumentCount() : Promise.resolve(0))
-      : totalCountPromise;
+    const totalCountPromise = hasFilter
+      ? Product.countDocuments(query).exec()
+      : Product.estimatedDocumentCount().exec();
+    const totalAllPromise = hasFilter && includeStats
+      ? Product.estimatedDocumentCount().exec()
+      : Promise.resolve(0);
 
     const statsPromises = includeStats
       ? Promise.all([

@@ -19,6 +19,7 @@ import {
   Power
 } from "lucide-react";
 import { api, CouponItem } from "../../services/api";
+import { useRealtimeEvent } from "../../services/realtime";
 import AdminPagination from "./AdminPagination";
 
 export default function CouponsTab() {
@@ -84,6 +85,10 @@ export default function CouponsTab() {
       clearInterval(syncInterval);
     };
   }, []);
+
+  useRealtimeEvent(["coupons_updated", "orders_updated"], () => {
+    fetchCoupons(true);
+  });
 
   // Mở modal tạo mới mã giảm giá
   const handleOpenAdd = () => {

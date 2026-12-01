@@ -57,10 +57,14 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
     headers.set("Content-Type", "application/json");
   }
 
-  let res = await fetch(`${API_BASE}${endpoint}`, {
+  const method = (options.method || "GET").toUpperCase();
+  const fetchOptions: RequestInit = {
     ...options,
-    headers
-  });
+    headers,
+    cache: method === "GET" ? "no-store" : options.cache
+  };
+
+  let res = await fetch(`${API_BASE}${endpoint}`, fetchOptions);
 
   // Tự động cấp mới Access Token và thử lại request nếu gặp lỗi 401 do token hết hạn
   if (res.status === 401 && !endpoint.startsWith("/auth/login") && !endpoint.startsWith("/auth/refresh")) {
@@ -77,7 +81,7 @@ async function apiFetch(endpoint: string, options: RequestInit = {}): Promise<Re
           setAuthTokens(rfData.token, rfData.refreshToken);
           headers.set("Authorization", `Bearer ${rfData.token}`);
           res = await fetch(`${API_BASE}${endpoint}`, {
-            ...options,
+            ...fetchOptions,
             headers
           });
           return res;

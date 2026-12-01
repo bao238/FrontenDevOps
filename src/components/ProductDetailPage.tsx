@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { Product, ReviewItem } from "../data/products";
 import { UserProfile, OrderRecord } from "../App";
 import { api } from "../services/api";
+import { useRealtimeEvent } from "../services/realtime";
 import {
   ArrowLeft,
   Star,
@@ -111,6 +112,16 @@ export default function ProductDetailPage({
     }, 4000);
     return () => clearInterval(interval);
   }, [product?.id]);
+
+  // Đồng bộ đánh giá tức thì 0ms qua SSE khi có người vừa bình luận / sửa / xóa
+  useRealtimeEvent("reviews_updated", () => {
+    if (!product?.id) return;
+    api.getProductReviews(product.id).then((data) => {
+      if (Array.isArray(data)) {
+        setReviews(data);
+      }
+    }).catch(() => {});
+  });
 
   // Review Form state
   const [reviewerName, setReviewerName] = useState("");

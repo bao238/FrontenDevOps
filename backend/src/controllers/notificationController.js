@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const Notification = require('../models/Notification');
 const { AppError } = require('../middlewares/errorMiddleware');
+const { emitRealtimeEvent } = require('../utils/realtime');
 
 /**
  * Hàm trợ giúp nội bộ để sinh thông báo mẫu ban đầu cho tài khoản mới.
@@ -431,6 +432,7 @@ exports.createInternalNotification = async ({ userId, title, message, type = 'sy
       isRead: false,
       metadata
     });
+    emitRealtimeEvent('notifications_updated');
     return notif;
   } catch (error) {
     // Ghi log cảnh báo nhưng không làm gián đoạn luồng xử lý chính

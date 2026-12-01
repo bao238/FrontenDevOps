@@ -25,6 +25,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { api, CouponItem } from "../../services/api";
+import { useRealtimeEvent } from "../../services/realtime";
 import { UserAccount } from "../../data/users";
 import {
   NotificationItem,
@@ -261,6 +262,11 @@ export default function NotificationsTab() {
       clearInterval(syncInterval);
     };
   }, [fetchNotifications, fetchStats]);
+
+  useRealtimeEvent(["notifications_updated", "orders_updated"], () => {
+    fetchNotifications(true);
+    fetchStats();
+  });
 
   // Tự động tắt thông báo thành công sau 4 giây
   useEffect(() => {

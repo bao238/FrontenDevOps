@@ -5,6 +5,7 @@ const Coupon = require('../models/Coupon');
 const User = require('../models/User');
 const { createInternalNotification } = require('./notificationController');
 const { escapeRegex } = require('../utils/regex');
+const { emitRealtimeEvent } = require('../utils/realtime');
 
 function buildCustomerOrderScope(user) {
   const scope = [{ userId: user.id }];
@@ -39,6 +40,7 @@ async function autoTransitionPickupOrders() {
             { id: ord.id },
             { $set: { status: 'Chờ giao hàng' } }
           );
+          emitRealtimeEvent('orders_updated');
           try {
             const carrier = ord.shippingCarrier || 'Giao Hàng Nhanh (GHN)';
             createInternalNotification({
@@ -427,9 +429,9 @@ exports.updateOrderStatus = async (req, res, next) => {
       const validTransitions = {
         'Chờ xác nhận': ['Chờ xác nhận', 'Chờ lấy hàng', 'Đã hủy'],
         'Đang xử lý': ['Đang xử lý', 'Chờ lấy hàng', 'Đã hủy'],
-        'Chờ lấy hàng': ['Chờ lấy hàng', 'Chờ giao hàng', 'Đã hủy'],
-        'Chờ giao hàng': ['Chờ giao hàng', 'Hoàn tất', 'Đã giao', 'Đã hủy'],
-        'Đang giao': ['Đang giao', 'Hoàn tất', 'Đã giao', 'Đã hủy'],
+        'Chờ lấy hàng': ['Chờ lấy hàng', 'Chờ giao hàng'],
+        'Chờ giao hàng': ['Chờ giao hàng', 'Hoàn tất', 'Đã giao'],
+        'Đang giao': ['Đang giao', 'Hoàn tất', 'Đã giao'],
         'Hoàn tất': ['Hoàn tất', 'Đã giao'],
         'Đã giao': ['Đã giao', 'Hoàn tất'],
         'Đã hủy': ['Đã hủy']

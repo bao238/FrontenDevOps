@@ -21,6 +21,7 @@ import {
   Tag
 } from "lucide-react";
 import { api, CategoryItem } from "../../services/api";
+import { useRealtimeEvent } from "../../services/realtime";
 import AdminPagination from "./AdminPagination";
 
 const ICON_OPTIONS = [
@@ -73,6 +74,10 @@ export default function CategoriesTab() {
     }, 5000);
     return () => clearInterval(syncInterval);
   }, []);
+
+  useRealtimeEvent(["categories_updated", "products_updated"], () => {
+    fetchCategories(true);
+  });
 
   // Mở modal tạo mới
   const handleOpenAdd = () => {

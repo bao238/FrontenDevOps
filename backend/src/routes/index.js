@@ -3,6 +3,7 @@ const { isDbConnected } = require('../config/db');
 const { requireDbConnection } = require('../middlewares/dbMiddleware');
 const { authMiddleware, requireStaff } = require('../middlewares/authMiddleware');
 const { asyncHandler } = require('../middlewares/errorMiddleware');
+const { sseHandler, emitRealtimeEvent } = require('../utils/realtime');
 const orderController = require('../controllers/orderController');
 
 const productRoutes = require('./productRoutes');
@@ -29,8 +30,45 @@ router.get('/health', (req, res) => {
   });
 });
 
+// 1b. Kênh Server-Sent Events (SSE) đồng bộ tức thì 0ms giữa Admin và User
+router.get('/events', sseHandler);
+
 // Kiểm tra kết nối MongoDB tập trung cho các endpoint nghiệp vụ
 router.use(requireDbConnection);
+
+// Phát sự kiện đồng bộ thời gian thực tự động sau mỗi thao tác ghi/sửa/xóa thành công
+router.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        const url = req.originalUrl || '';
+        if (url.includes('/orders')) {
+          emitRealtimeEvent('orders_updated');
+          emitRealtimeEvent('products_updated');
+          emitRealtimeEvent('coupons_updated');
+          emitRealtimeEvent('notifications_updated');
+        } else if (url.includes('/reviews') || (url.includes('/products') && url.includes('/review'))) {
+          emitRealtimeEvent('reviews_updated');
+          emitRealtimeEvent('products_updated');
+          emitRealtimeEvent('notifications_updated');
+        } else if (url.includes('/products')) {
+          emitRealtimeEvent('products_updated');
+          emitRealtimeEvent('categories_updated');
+        } else if (url.includes('/categories')) {
+          emitRealtimeEvent('categories_updated');
+          emitRealtimeEvent('products_updated');
+        } else if (url.includes('/coupons') && !url.includes('/coupons/apply')) {
+          emitRealtimeEvent('coupons_updated');
+        } else if (url.includes('/notifications')) {
+          emitRealtimeEvent('notifications_updated');
+        } else if (url.includes('/users') || url.includes('/auth/register') || url.includes('/auth/me')) {
+          emitRealtimeEvent('users_updated');
+        }
+      }
+    });
+  }
+  next();
+});
 
 // 2. Product & Review Routes
 router.use('/products', productRoutes);

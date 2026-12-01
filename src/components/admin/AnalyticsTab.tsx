@@ -20,6 +20,7 @@ import {
   Layers
 } from "lucide-react";
 import { api, AnalyticsSummary } from "../../services/api";
+import { useRealtimeEvent } from "../../services/realtime";
 import { OrderRecord } from "../AdminPanel";
 
 interface AnalyticsTabProps {
@@ -60,6 +61,10 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
     }, 5000);
     return () => clearInterval(syncInterval);
   }, []);
+
+  useRealtimeEvent(["orders_updated", "products_updated", "users_updated", "reviews_updated"], () => {
+    fetchAnalytics(true);
+  });
 
   // Định dạng hiển thị tiền tệ VNĐ
   const formatVND = (amount: number) => {

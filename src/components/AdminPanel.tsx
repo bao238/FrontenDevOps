@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Product, CATEGORIES, ReviewItem, normalizeCategoryName } from "../data/products";
 import { UserAccount, DEFAULT_AVATAR } from "../data/users";
 import { api } from "../services/api";
+import { useRealtimeEvent } from "../services/realtime";
 
 // URL ảnh bìa sách dự phòng chuẩn khi ảnh chính bị lỗi
 const DEFAULT_BOOK_COVER = "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?auto=format&fit=crop&w=600&q=80";
@@ -1588,6 +1589,27 @@ export default function AdminPanel({
     };
   }, [adminTab, adminProdPage, adminProdPerPage, selectedCategory, debouncedSearchQuery, selectedStockFilter, adminOrderPage, adminOrdersPerPage, adminReviewPage, adminReviewsPerPage, adminUserPage, adminUsersPerPage, adminOrderFilter, reviewRatingFilter, userRoleFilter, debouncedOrderSearch, debouncedReviewSearchQuery, debouncedUserSearchQuery]);
 
+  // Kết nối Server-Sent Events (SSE) đẩy thay đổi 0ms tới Admin Console không cần F5
+  useRealtimeEvent("orders_updated", () => {
+    orderPageCacheRef.current.clear();
+    fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
+  });
+
+  useRealtimeEvent("products_updated", () => {
+    productPageCacheRef.current.clear();
+    fetchServerProducts(adminProdPage, adminProdPerPage, true, true);
+  });
+
+  useRealtimeEvent("reviews_updated", () => {
+    reviewPageCacheRef.current.clear();
+    fetchReviews(adminReviewPage, adminReviewsPerPage, true, true);
+  });
+
+  useRealtimeEvent("users_updated", () => {
+    userPageCacheRef.current.clear();
+    fetchServerUsers(adminUserPage, adminUsersPerPage, true);
+  });
+
   // Open Create User Modal
   const handleOpenCreateUser = () => {
     setEditingUser(null);
@@ -2845,14 +2867,12 @@ export default function AdminPanel({
                                     <>
                                       <option value="Chờ lấy hàng">Chờ lấy hàng</option>
                                       <option value="Chờ giao hàng">Chờ giao hàng</option>
-                                      <option value="Đã hủy">Đã hủy đơn</option>
                                     </>
                                   )}
                                   {(ord.status === "Chờ giao hàng" || ord.status === "Đang giao") && (
                                     <>
                                       <option value="Chờ giao hàng">Chờ giao hàng</option>
                                       <option value="Hoàn tất">Hoàn tất / Đã giao</option>
-                                      <option value="Đã hủy">Đã hủy đơn</option>
                                     </>
                                   )}
                                 </select>
@@ -3067,14 +3087,12 @@ export default function AdminPanel({
                                 <>
                                   <option value="Chờ lấy hàng">Chờ lấy hàng</option>
                                   <option value="Chờ giao hàng">Chờ giao hàng</option>
-                                  <option value="Đã hủy">Đã hủy đơn</option>
                                 </>
                               )}
                               {(ord.status === "Chờ giao hàng" || ord.status === "Đang giao") && (
                                 <>
                                   <option value="Chờ giao hàng">Chờ giao hàng</option>
                                   <option value="Hoàn tất">Hoàn tất / Đã giao</option>
-                                  <option value="Đã hủy">Đã hủy đơn</option>
                                 </>
                               )}
                             </select>

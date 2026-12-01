@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from "react"
 import { CATEGORIES, Product, INITIAL_BOOKS, normalizeCategoryName } from "./data/products";
 import { UserAccount, DEFAULT_AVATAR } from "./data/users";
 import { api, getAuthToken, setAuthTokens, clearAuthTokens } from "./services/api";
+import { useRealtimeEvent } from "./services/realtime";
 import { applyRatingBalancing, calculateAverageRating } from "./utils/ratingBalancer";
 
 // Ánh xạ icon/emoji trực quan cho 11 thể loại sách mở rộng
@@ -2313,6 +2314,69 @@ export default function App() {
       clearInterval(syncProductsInterval);
     };
   }, [activeTab, currentPage, itemsPerPage, selectedProduct?.id, isCheckoutOpen, selectedCategory, debouncedStoreSearch, selectedPriceRange, selectedAuthor, selectedPublisher, selectedMinRating, sortBy, onlyInStock, syncCartProductsWithServer]);
+
+  // Kết nối Server-Sent Events (SSE) đẩy cập nhật 0ms từ Server sang User không cần F5
+  useRealtimeEvent("orders_updated", () => {
+    refreshOrders(true);
+  });
+
+  useRealtimeEvent(["products_updated", "reviews_updated"], () => {
+    storePageCacheRef.current.clear();
+    fetchStoreProducts(currentPage, itemsPerPage, true, true);
+    if (selectedProduct?.id) {
+      api.getProductById(selectedProduct.id).then((fresh) => {
+        if (fresh) {
+          setSelectedProduct((prev) => (prev && prev.id === fresh.id ? fresh : prev));
+        }
+      }).catch(() => {});
+    }
+    if (cartRef.current.length > 0) {
+      syncCartProductsWithServer();
+    }
+  });
+
+  useRealtimeEvent("categories_updated", () => {
+    fetchCategories();
+  });
+
+  useRealtimeEvent("notifications_updated", () => {
+    if (currentUser) {
+      fetchNotifications();
+    }
+  });
+
+  useRealtimeEvent("users_updated", () => {
+    if (currentUser && getAuthToken()) {
+      api.getMe().then((meUser) => {
+        if (!meUser) {
+          clearAuthSessionState();
+          return;
+        }
+        setCurrentUser((prev) => {
+          if (!prev) return prev;
+          if (
+            prev.name === meUser.name &&
+            prev.phone === meUser.phone &&
+            prev.address === (meUser.address || "") &&
+            prev.avatarUrl === (meUser.avatarUrl || DEFAULT_AVATAR) &&
+            prev.role === meUser.role
+          ) {
+            return prev;
+          }
+          const updated: UserProfile = {
+            ...prev,
+            name: meUser.name,
+            phone: meUser.phone,
+            address: meUser.address || "",
+            avatarUrl: meUser.avatarUrl || DEFAULT_AVATAR,
+            role: meUser.role
+          };
+          localStorage.setItem("bookstore_user", JSON.stringify(updated));
+          return updated;
+        });
+      }).catch(() => {});
+    }
+  });
 
   // Khi có bộ lọc hoặc tìm kiếm hoặc đã nạp từ server, hiển thị kết quả máy chủ (kể cả 0 cuốn)
   const isStoreFilterActive = Boolean(debouncedStoreSearch || selectedCategory !== "Tất cả" || selectedPriceRange !== "all" || selectedAuthor !== "all" || selectedPublisher !== "all" || selectedMinRating > 0 || onlyInStock);

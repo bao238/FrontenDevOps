@@ -1307,7 +1307,8 @@ export default function AdminPanel({
         limit,
         category: selectedCategory,
         search: debouncedSearchQuery,
-        stock: selectedStockFilter
+        stock: selectedStockFilter,
+        includeStats: true
       });
       if (res && res.data) {
         setServerProducts((prev) => {

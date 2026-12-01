@@ -239,6 +239,8 @@ export interface ProductQueryParams {
   // Bổ sung lọc theo tác giả và nhà xuất bản cho Bộ lọc nâng cao
   author?: string;
   publisher?: string;
+  lite?: boolean;
+  includeStats?: boolean;
 }
 
 export interface OrderQueryParams {
@@ -293,6 +295,8 @@ export const api = {
       // Gửi tham số lọc tác giả và nhà xuất bản lên Backend API
       if (params?.author && params.author !== "all") query.append("author", params.author);
       if (params?.publisher && params.publisher !== "all") query.append("publisher", params.publisher);
+      if (params?.lite) query.append("lite", "true");
+      if (params?.includeStats) query.append("includeStats", "true");
 
       const qs = query.toString() ? `?${query.toString()}` : "";
       const res = await apiFetch(`/products${qs}`);

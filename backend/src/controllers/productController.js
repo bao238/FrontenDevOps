@@ -103,9 +103,22 @@ exports.getProducts = async (req, res, next) => {
       }
     }
 
-    // Loc theo danh gia toi thieu (Min Rating)
+    // Loc theo danh gia toi thieu (Min Rating) tinh truc tiep tu bang Reviews trong MongoDB
     if (req.query.rating && Number(req.query.rating) > 0) {
-      query.rating = { $gte: Number(req.query.rating) };
+      const minRating = Number(req.query.rating);
+      const matchingReviewStats = await Review.aggregate([
+        {
+          $group: {
+            _id: '$productId',
+            avgRating: { $avg: '$rating' }
+          }
+        },
+        { $match: { avgRating: { $gte: minRating } } },
+        { $project: { _id: 1 } }
+      ]);
+      const matchingIds = matchingReviewStats.map((r) => String(r._id));
+      if (!query.$and) query.$and = [];
+      query.$and.push({ id: { $in: matchingIds } });
     }
 
     // Xac dinh tieu chi sap xep (Sort Option)
@@ -132,28 +145,46 @@ exports.getProducts = async (req, res, next) => {
       }
     }
 
-    // 3 & 4. Thực thi song song (Parallel Execution) truy vấn đếm và lấy dữ liệu trang hiện tại qua Promise.all giúp tối ưu tốc độ lật trang < 15ms
-    const [totalCount, totalAllCount, inStockCount, lowStockCount, outOfStockCount, products] = await Promise.all([
-      Product.countDocuments(query),
-      Product.countDocuments(),
-      Product.countDocuments({
-        inStock: true,
-        $or: [{ stockQuantity: { $gt: 5 } }, { stockQuantity: { $exists: false } }]
-      }),
-      Product.countDocuments({
-        inStock: true,
-        stockQuantity: { $gt: 0, $lte: 5 }
-      }),
-      Product.countDocuments({
-        $or: [{ inStock: false }, { stockQuantity: 0 }]
-      }),
+    const includeStats = req.query.includeStats === 'true';
+    const isLite = req.query.lite === 'true';
+    const hasFilter = Object.keys(query).length > 0;
+    const selectFields = isLite ? '-ebookContent -description -specs' : '-ebookContent';
+
+    // 3 & 4. Thực thi song song (Parallel Execution) chỉ đếm và tải đúng 1 trang hiện tại, bỏ qua các truy vấn thống kê thừa khi chuyển trang cửa hàng
+    const totalCountPromise = hasFilter ? Product.countDocuments(query) : Product.estimatedDocumentCount();
+    const totalAllPromise = hasFilter
+      ? (includeStats ? Product.estimatedDocumentCount() : Promise.resolve(0))
+      : totalCountPromise;
+
+    const statsPromises = includeStats
+      ? Promise.all([
+          Product.countDocuments({
+            inStock: true,
+            $or: [{ stockQuantity: { $gt: 5 } }, { stockQuantity: { $exists: false } }]
+          }),
+          Product.countDocuments({
+            inStock: true,
+            stockQuantity: { $gt: 0, $lte: 5 }
+          }),
+          Product.countDocuments({
+            $or: [{ inStock: false }, { stockQuantity: 0 }]
+          })
+        ])
+      : Promise.resolve([0, 0, 0]);
+
+    const [totalCount, totalAllCountRaw, [inStockCount, lowStockCount, outOfStockCount], products] = await Promise.all([
+      totalCountPromise,
+      totalAllPromise,
+      statsPromises,
       Product.find(query)
-        .select('-ebookContent')
+        .select(selectFields)
         .sort(sortOption)
         .skip(skip)
         .limit(limit)
         .lean()
     ]);
+
+    const totalAllCount = hasFilter ? (totalAllCountRaw || totalCount) : totalCount;
 
     // 5. Tinh toan rating va reviewsCount thuc te tu bang Reviews (Khong gan mac dinh cung trong bang products)
     const productIds = products.map(p => p.id);

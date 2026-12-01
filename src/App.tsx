@@ -2028,7 +2028,8 @@ export default function App() {
         rating: selectedMinRating > 0 ? selectedMinRating : undefined,
         sortBy: sortParam,
         author: selectedAuthor !== "all" ? selectedAuthor : undefined,
-        publisher: selectedPublisher !== "all" ? selectedPublisher : undefined
+        publisher: selectedPublisher !== "all" ? selectedPublisher : undefined,
+        lite: true
       });
       if (res && res.data) {
         const count = res.count ?? res.totalAllCount ?? res.data.length;
@@ -2102,7 +2103,8 @@ export default function App() {
         rating: selectedMinRating > 0 ? selectedMinRating : undefined,
         sortBy: sortParam,
         author: selectedAuthor !== "all" ? selectedAuthor : undefined,
-        publisher: selectedPublisher !== "all" ? selectedPublisher : undefined
+        publisher: selectedPublisher !== "all" ? selectedPublisher : undefined,
+        lite: true
       });
       if (res && res.data) {
         const count = res.count ?? res.totalAllCount ?? res.data.length;
@@ -2149,6 +2151,15 @@ export default function App() {
           count,
           totalPages: totalP
         });
+        // Tự động tải trước trang kế tiếp & trang trước đó ngay sau khi tải trang hiện tại
+        if (!isSilent) {
+          if (page < totalP) {
+            setTimeout(() => prefetchStorePage(page + 1), 60);
+          }
+          if (page > 1) {
+            setTimeout(() => prefetchStorePage(page - 1), 120);
+          }
+        }
       }
     } catch (err) {
       if (!isSilent) {
@@ -4180,7 +4191,10 @@ export default function App() {
                         className="w-full bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         <option value={0}>Tất cả điểm đánh giá</option>
-                        <option value={4.0}>⭐ Từ 4.0 sao trở lên</option>
+                        <option value={1}>⭐ Từ 1.0 sao trở lên</option>
+                        <option value={2}>⭐ Từ 2.0 sao trở lên</option>
+                        <option value={3}>⭐ Từ 3.0 sao trở lên</option>
+                        <option value={4}>⭐ Từ 4.0 sao trở lên</option>
                         <option value={4.5}>⭐ Từ 4.5 sao trở lên</option>
                         <option value={4.8}>⭐ Bestseller từ 4.8 sao</option>
                       </select>

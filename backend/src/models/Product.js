@@ -43,8 +43,10 @@ const productSchema = new mongoose.Schema(
 );
 
 // Chỉ mục B-Tree tối ưu hóa sắp xếp và phân trang Server-Side tốc độ cao
-productSchema.index({ createdAt: -1 });
-productSchema.index({ category: 1, createdAt: -1 });
-productSchema.index({ price: 1 });
+productSchema.index({ createdAt: -1, _id: 1 });
+productSchema.index({ category: 1, createdAt: -1, _id: 1 });
+productSchema.index({ price: 1, _id: 1 });
+productSchema.index({ price: -1, _id: 1 });
+productSchema.index({ inStock: 1, stockQuantity: 1 });
 
 module.exports = mongoose.model('Product', productSchema);

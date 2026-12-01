@@ -87,7 +87,8 @@ exports.getProducts = async (req, res, next) => {
         query.inStock = true;
         query.stockQuantity = { $gt: 0, $lte: 5 };
       } else if (req.query.stock === 'out_of_stock') {
-        query.$or = [{ inStock: false }, { stockQuantity: 0 }];
+        if (!query.$and) query.$and = [];
+        query.$and.push({ $or: [{ inStock: false }, { stockQuantity: { $lte: 0 } }] });
       }
     }
 
@@ -183,12 +184,17 @@ exports.getProducts = async (req, res, next) => {
       });
     }
 
-    // 5. Chuẩn hóa dữ liệu trả về và đảm bảo trường rating/reviewsCount luôn là số hợp lệ
-    const sanitizedProducts = products.map((p) => ({
-      ...p,
-      rating: typeof p.rating === 'number' ? p.rating : 0,
-      reviewsCount: typeof p.reviewsCount === 'number' ? p.reviewsCount : 0
-    }));
+    // 5. Chuẩn hóa dữ liệu trả về và đảm bảo trường rating/reviewsCount/inStock luôn nhất quán
+    const sanitizedProducts = products.map((p) => {
+      const normalizedStockQty = typeof p.stockQuantity === 'number' ? Math.max(0, p.stockQuantity) : (p.inStock ? 25 : 0);
+      return {
+        ...p,
+        stockQuantity: normalizedStockQty,
+        inStock: normalizedStockQty > 0,
+        rating: typeof p.rating === 'number' ? p.rating : 0,
+        reviewsCount: typeof p.reviewsCount === 'number' ? p.reviewsCount : 0
+      };
+    });
 
     // 6. Trả về kết quả phân trang chuẩn Server-Side
     return res.json({
@@ -247,6 +253,11 @@ exports.getProductById = async (req, res, next) => {
     product.rating = reviews.length > 0
       ? Number((reviews.reduce((sum, r) => sum + (r.rating || 5), 0) / reviews.length).toFixed(1))
       : 0;
+    const normalizedStockQty = typeof product.stockQuantity === 'number'
+      ? Math.max(0, product.stockQuantity)
+      : (product.inStock ? 25 : 0);
+    product.stockQuantity = normalizedStockQty;
+    product.inStock = normalizedStockQty > 0;
 
     return res.json({ source: 'mongodb', data: product });
   } catch (err) {
@@ -289,9 +300,18 @@ exports.createProduct = async (req, res, next) => {
 // Cập nhật thông tin cuốn sách trong MongoDB
 exports.updateProduct = async (req, res, next) => {
   try {
+    const updatePayload = { ...req.body };
+    if (updatePayload.stockQuantity !== undefined) {
+      const normalizedQty = Math.max(0, Number(updatePayload.stockQuantity) || 0);
+      updatePayload.stockQuantity = normalizedQty;
+      updatePayload.inStock = normalizedQty > 0;
+    } else if (updatePayload.inStock === false) {
+      updatePayload.stockQuantity = 0;
+    }
+
     const updated = await Product.findOneAndUpdate(
       { id: req.params.id },
-      { $set: req.body },
+      { $set: updatePayload },
       { new: true }
     );
 

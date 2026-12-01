@@ -593,6 +593,9 @@ export default function AdminPanel({
         if (event.data?.type === "ORDER_CREATED" || event.data?.type === "ORDER_STATUS_UPDATED") {
           orderPageCacheRef.current.clear();
           fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
+          // Khi có đơn mới hoặc hủy đơn, làm mới tồn kho sản phẩm ngay lập tức không cần F5
+          productPageCacheRef.current.clear();
+          fetchServerProducts(adminProdPage, adminProdPerPage, true, true);
         }
       };
     } catch {
@@ -1273,10 +1276,15 @@ export default function AdminPanel({
     } catch {}
   };
 
-  // Tải danh sách sản phẩm phân trang từ MongoDB
-  const fetchServerProducts = async (page = adminProdPage, limit = adminProdPerPage) => {
+  // Tải danh sách sản phẩm phân trang từ MongoDB (hỗ trợ forceRefresh và cập nhật ngầm không chớp giao diện)
+  const fetchServerProducts = async (
+    page = adminProdPage,
+    limit = adminProdPerPage,
+    forceRefresh = false,
+    isSilent = false
+  ) => {
     const cacheKey = `${page}-${limit}-${selectedCategory}-${debouncedSearchQuery}-${selectedStockFilter}`;
-    if (productPageCacheRef.current.has(cacheKey)) {
+    if (!forceRefresh && productPageCacheRef.current.has(cacheKey)) {
       const cached = productPageCacheRef.current.get(cacheKey)!;
       setServerProducts(cached.data);
       setServerTotalProducts(cached.count);
@@ -1289,7 +1297,9 @@ export default function AdminPanel({
       return; // Phản hồi tức thì 0ms!
     }
 
-    setIsLoadingServerProducts(true);
+    if (!isSilent) {
+      setIsLoadingServerProducts(true);
+    }
     try {
       const res = await api.getProducts({
         page,
@@ -1299,7 +1309,11 @@ export default function AdminPanel({
         stock: selectedStockFilter
       });
       if (res && res.data) {
-        setServerProducts(res.data);
+        setServerProducts((prev) => {
+          const prevSig = prev.map((p) => `${p.id}_${p.stockQuantity}_${p.inStock}_${p.price}_${p.rating}_${p.reviewsCount}`).join("|");
+          const newSig = res.data.map((p) => `${p.id}_${p.stockQuantity}_${p.inStock}_${p.price}_${p.rating}_${p.reviewsCount}`).join("|");
+          return prevSig === newSig ? prev : res.data;
+        });
         setServerTotalProducts(res.count ?? res.totalAllCount ?? res.data.length);
         setServerTotalProdPages(res.totalPages || 1);
         if (res.stats) {
@@ -1317,13 +1331,17 @@ export default function AdminPanel({
         }
       }
     } catch (err) {
-      console.error("Lỗi khi tải dữ liệu sản phẩm từ MongoDB:", err);
-      // Khi có lỗi từ server, xóa kết quả cũ để không hiển thị sai lệch
-      setServerProducts([]);
-      setServerTotalProducts(0);
-      setServerTotalProdPages(1);
+      if (!isSilent) {
+        console.error("Lỗi khi tải dữ liệu sản phẩm từ MongoDB:", err);
+        // Khi có lỗi từ server, xóa kết quả cũ để không hiển thị sai lệch
+        setServerProducts([]);
+        setServerTotalProducts(0);
+        setServerTotalProdPages(1);
+      }
     } finally {
-      setIsLoadingServerProducts(false);
+      if (!isSilent) {
+        setIsLoadingServerProducts(false);
+      }
     }
   };
 
@@ -1530,14 +1548,28 @@ export default function AdminPanel({
     return { total, adminCount, staffCount, customerCount, lockedCount };
   }, [users, serverUserStats, displayTotalUserCount, serverTotalUsers]);
 
-  // Hệ thống đồng bộ liên tục Real-time tự động cho Admin Console (0ms delay, không cần F5)
-  // Tự động kiểm tra và cập nhật dữ liệu các tab Đơn hàng, Đánh giá, Người dùng khi tab đang mở
+  // Hệ thống đồng bộ liên tục Real-time tự động cho Admin Console (0ms delay, không cần F5, không chớp màn hình)
+  // Tự động kiểm tra và cập nhật dữ liệu các tab Sản phẩm, Đơn hàng, Đánh giá, Người dùng khi tab đang mở
   useEffect(() => {
+    let prodChannel: BroadcastChannel | null = null;
+    const onProductSync = () => {
+      productPageCacheRef.current.clear();
+      fetchServerProducts(adminProdPage, adminProdPerPage, true, true);
+    };
+    try {
+      prodChannel = new BroadcastChannel("bookstore_products_sync");
+      prodChannel.onmessage = () => onProductSync();
+    } catch {}
+    window.addEventListener("bookstore_products_sync", onProductSync);
+
     const syncInterval = setInterval(() => {
       // Chỉ tự động đồng bộ ngầm khi tab trình duyệt đang mở (visible) để tối ưu hiệu năng
       if (document.visibilityState !== "visible") return;
 
-      if (adminTab === "orders") {
+      if (adminTab === "products") {
+        productPageCacheRef.current.clear();
+        fetchServerProducts(adminProdPage, adminProdPerPage, true, true);
+      } else if (adminTab === "orders") {
         orderPageCacheRef.current.clear();
         fetchServerOrders(adminOrderPage, adminOrdersPerPage, true);
       } else if (adminTab === "reviews") {
@@ -1547,10 +1579,14 @@ export default function AdminPanel({
         userPageCacheRef.current.clear();
         fetchServerUsers(adminUserPage, adminUsersPerPage, true);
       }
-    }, 4000);
+    }, 3500);
 
-    return () => clearInterval(syncInterval);
-  }, [adminTab, adminOrderPage, adminOrdersPerPage, adminReviewPage, adminReviewsPerPage, adminUserPage, adminUsersPerPage, adminOrderFilter, reviewRatingFilter, userRoleFilter, debouncedOrderSearch, debouncedReviewSearchQuery, debouncedUserSearchQuery]);
+    return () => {
+      prodChannel?.close();
+      window.removeEventListener("bookstore_products_sync", onProductSync);
+      clearInterval(syncInterval);
+    };
+  }, [adminTab, adminProdPage, adminProdPerPage, selectedCategory, debouncedSearchQuery, selectedStockFilter, adminOrderPage, adminOrdersPerPage, adminReviewPage, adminReviewsPerPage, adminUserPage, adminUsersPerPage, adminOrderFilter, reviewRatingFilter, userRoleFilter, debouncedOrderSearch, debouncedReviewSearchQuery, debouncedUserSearchQuery]);
 
   // Open Create User Modal
   const handleOpenCreateUser = () => {

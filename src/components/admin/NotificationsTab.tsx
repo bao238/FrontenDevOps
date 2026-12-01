@@ -185,9 +185,9 @@ export default function NotificationsTab() {
     }
   }, []);
 
-  // Tải danh sách thông báo quản trị từ Server
-  const fetchNotifications = useCallback(async () => {
-    setIsLoading(true);
+  // Tải danh sách thông báo quản trị từ Server (hỗ trợ cập nhật ngầm không chớp)
+  const fetchNotifications = useCallback(async (isSilent = false) => {
+    if (!isSilent) setIsLoading(true);
     try {
       const res = await api.getAdminNotifications({
         page: currentPage,
@@ -204,9 +204,9 @@ export default function NotificationsTab() {
         }
       }
     } catch (err) {
-      console.error("❌ Lỗi tải danh sách thông báo quản trị:", err);
+      if (!isSilent) console.error("❌ Lỗi tải danh sách thông báo quản trị:", err);
     } finally {
-      setIsLoading(false);
+      if (!isSilent) setIsLoading(false);
     }
   }, [currentPage, itemsPerPage, debouncedSearch, typeFilter, targetFilter]);
 
@@ -230,7 +230,7 @@ export default function NotificationsTab() {
     fetchAuxiliaryData();
   }, [fetchAuxiliaryData]);
 
-  // Thiết lập kênh Real-time BroadcastChannel để đồng bộ tức thì với các tab khác
+  // Thiết lập kênh Real-time BroadcastChannel & tự động đồng bộ ngầm 4s/lần để không cần F5
   useEffect(() => {
     let channel: BroadcastChannel | null = null;
     try {
@@ -241,15 +241,24 @@ export default function NotificationsTab() {
           event.data?.type === "NOTIFICATION_DELETED" ||
           event.data?.type === "ORDER_CREATED"
         ) {
-          fetchNotifications();
+          fetchNotifications(true);
           fetchStats();
         }
       };
     } catch {
       // Bỏ qua nếu trình duyệt không hỗ trợ BroadcastChannel
     }
+
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchNotifications(true);
+        fetchStats();
+      }
+    }, 4000);
+
     return () => {
       if (channel) channel.close();
+      clearInterval(syncInterval);
     };
   }, [fetchNotifications, fetchStats]);
 

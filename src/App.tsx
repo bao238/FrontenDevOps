@@ -187,6 +187,8 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [sortBy, setSortBy] = useState<string>("default");
   const [cart, setCart] = useState<CartItem[]>([]);
+  const cartRef = useRef<CartItem[]>(cart);
+  cartRef.current = cart;
   // Lưu giỏ hàng theo tài khoản riêng biệt để tránh rò rỉ giữa các tài khoản
   const saveUserCart = (newCart: CartItem[], user: UserProfile | null) => {
     try {
@@ -215,6 +217,8 @@ export default function App() {
   const [appliedCouponValue, setAppliedCouponValue] = useState<number>(0);
   const [appliedCouponMaxDiscount, setAppliedCouponMaxDiscount] = useState<number | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<"success" | "warning" | "error" | "info">("success");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Xử lý bật/tắt tick chọn 1 sản phẩm trong giỏ hàng
   const handleToggleCartSelect = (productId: string) => {
@@ -347,6 +351,7 @@ export default function App() {
 
   // Checkout State
   const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState<boolean>(false);
   const [orderSuccess, setOrderSuccess] = useState<boolean>(false);
   const [currentOrderId, setCurrentOrderId] = useState<string>("");
   // Lưu số tiền của đơn hàng vừa tạo để hiển thị chính xác trên Modal thanh toán (tránh lỗi 0 đ khi xóa giỏ hàng)
@@ -481,6 +486,7 @@ export default function App() {
       if (window.location.pathname !== "/cart") {
         window.history.pushState({}, "", "/cart");
       }
+      syncCartProductsWithServer();
     } else if (tab === "orders") {
       if (window.location.pathname !== "/orders") {
         window.history.pushState({}, "", "/orders");
@@ -523,6 +529,14 @@ export default function App() {
     setActiveTab("products");
     window.history.pushState({}, "", "/product?id=" + prod.id);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    // Tự động lấy tồn kho & giá mới nhất từ MongoDB cho chi tiết sách
+    api.getProductById(prod.id).then((fresh) => {
+      if (fresh) {
+        setSelectedProduct((prev) => (prev && prev.id === fresh.id ? fresh : prev));
+        setStoreProducts((prev) => prev.map((p) => (p.id === fresh.id ? fresh : p)));
+        setProducts((prev) => prev.map((p) => (p.id === fresh.id ? fresh : p)));
+      }
+    }).catch(() => {});
   };
 
   const handleBackToProducts = () => {
@@ -531,34 +545,67 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Xử lý nút Mua Ngay - Yêu cầu đăng nhập trước khi mua
-  const handleBuyNow = (prod: Product, quantity = 1) => {
+  // Xử lý nút Mua Ngay - Yêu cầu đăng nhập trước khi mua và kiểm tra tồn kho
+  const handleBuyNow = async (prod: Product, quantity = 1) => {
     if (!currentUser) {
       showToast("Vui lòng đăng nhập tài khoản để tiến hành mua hàng!");
       setAuthTab("login");
       setIsAuthModalOpen(true);
       return;
     }
-    addToCart(prod, quantity);
-    switchTab("cart");
+    const added = await addToCart(prod, quantity);
+    if (added) {
+      switchTab("cart");
+    }
   };
 
-  // Mở modal thanh toán chỉ khi người dùng đã đăng nhập tài khoản và số lượng tồn kho hợp lệ
-  const handleOpenCheckout = () => {
+  // Mở modal thanh toán chỉ khi người dùng đã đăng nhập tài khoản và số lượng tồn kho thực tế từ MongoDB hợp lệ
+  const handleOpenCheckout = async () => {
     if (!currentUser) {
       showToast("Vui lòng đăng nhập tài khoản để tiến hành đặt hàng và thanh toán!");
       setAuthTab("login");
       setIsAuthModalOpen(true);
       return;
     }
-    // Kiểm tra từng sản phẩm được tick chọn có vượt quá số lượng tồn kho hay không
+
+    // Kiểm tra tồn kho thực tế mới nhất trực tiếp từ MongoDB trước khi cho mở form thanh toán
+    const freshResults = await Promise.all(
+      selectedCartItems.map(async (item) => {
+        const fresh = await api.getProductById(item.product.id);
+        return { item, fresh };
+      })
+    );
+
+    const freshMap = new Map<string, Product>();
+    for (const { item, fresh } of freshResults) {
+      if (fresh) freshMap.set(item.product.id, fresh);
+    }
+
+    if (freshMap.size > 0) {
+      setCart((prev) => {
+        const synced = prev.map((ci) => {
+          const latest = freshMap.get(ci.product.id);
+          return latest ? { ...ci, product: latest } : ci;
+        });
+        cartRef.current = synced;
+        saveUserCart(synced, currentUser);
+        return synced;
+      });
+    }
+
     for (const item of selectedCartItems) {
-      const maxStock = typeof item.product.stockQuantity === "number" ? item.product.stockQuantity : 999;
+      const liveProd = freshMap.get(item.product.id) || getLiveProduct(item.product);
+      const maxStock = typeof liveProd.stockQuantity === "number" ? Math.max(0, liveProd.stockQuantity) : (liveProd.inStock ? 25 : 0);
+      if (!liveProd.inStock || maxStock <= 0) {
+        showToast(`Sản phẩm "${liveProd.name}" hiện đã hết hàng trong kho. Vui lòng bỏ chọn hoặc xóa khỏi giỏ!`);
+        return;
+      }
       if (item.quantity > maxStock) {
-        showToast(`Sản phẩm "${item.product.name}" trong kho chỉ còn ${maxStock} cuốn. Vui lòng điều chỉnh lại số lượng trước khi đặt hàng!`);
+        showToast(`Sản phẩm "${liveProd.name}" trong kho chỉ còn ${maxStock} cuốn. Vui lòng điều chỉnh lại số lượng trước khi đặt hàng!`);
         return;
       }
     }
+
     // Tự động điền thông tin người dùng từ hồ sơ cá nhân (Auto-fill)
     setCustomerInfo((prev) => ({
       ...prev,
@@ -678,19 +725,23 @@ export default function App() {
     }
   };
 
-  // Mua lại toàn bộ sách từ đơn hàng đã đặt
-  const handleReorder = (order: OrderRecord) => {
+  // Mua lại toàn bộ sách từ đơn hàng đã đặt (có kiểm tra tồn kho thực tế)
+  const handleReorder = async (order: OrderRecord) => {
     if (!currentUser) {
       showToast("Vui lòng đăng nhập tài khoản để đặt lại đơn hàng!");
       setAuthTab("login");
       setIsAuthModalOpen(true);
       return;
     }
-    order.items.forEach((item) => {
-      addToCart(item.product, item.quantity);
-    });
-    showToast(`Đã thêm các cuốn sách từ đơn #${order.id} vào giỏ hàng!`);
-    switchTab("cart");
+    let addedCount = 0;
+    for (const item of order.items) {
+      const ok = await addToCart(item.product, item.quantity);
+      if (ok) addedCount++;
+    }
+    if (addedCount > 0) {
+      showToast(`Đã thêm ${addedCount} sản phẩm còn hàng từ đơn #${order.id} vào giỏ hàng!`);
+      switchTab("cart");
+    }
   };
 
   // Load saved user from local storage on mount and verify JWT session
@@ -954,12 +1005,116 @@ export default function App() {
     }).format(amount);
   };
 
-  // Toast notification helper
-  const showToast = (msg: string) => {
+  // Toast notification helper - Tự động phân loại màu sắc & chống chồng chéo timer
+  const showToast = useCallback((msg: string, explicitType?: "success" | "warning" | "error" | "info") => {
+    let resolvedType: "success" | "warning" | "error" | "info" = explicitType || "success";
+    if (!explicitType) {
+      const lower = msg.toLowerCase();
+      if (
+        lower.includes("lỗi") ||
+        lower.includes("thất bại") ||
+        lower.includes("không thể") ||
+        lower.includes("không đủ") ||
+        lower.includes("không hợp lệ") ||
+        lower.includes("hết hàng") ||
+        lower.includes("không tồn tại")
+      ) {
+        resolvedType = "error";
+      } else if (
+        lower.includes("vui lòng") ||
+        lower.includes("chỉ còn") ||
+        lower.includes("tối đa") ||
+        lower.includes("chưa đạt") ||
+        lower.includes("tạm khóa") ||
+        lower.includes("hủy mã")
+      ) {
+        resolvedType = "warning";
+      } else if (lower.includes("thông báo mới") || msg.includes("🔔")) {
+        resolvedType = "info";
+      }
+    }
+
+    setToastType(resolvedType);
     setToastMessage(msg);
-    setTimeout(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
-    }, 3000);
+    }, 3800);
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastMessage(null);
+  }, []);
+
+  const renderToastNotification = () => {
+    if (!toastMessage) return null;
+
+    const cleanMessage = toastMessage.replace(/^🔔\s*\[Thông báo mới\]\s*/i, "");
+    const styles = {
+      success: {
+        border: "border-l-emerald-500",
+        iconBg: "bg-emerald-50 text-emerald-600",
+        titleColor: "text-emerald-700",
+        title: "Thành công",
+        Icon: CheckCircle2
+      },
+      error: {
+        border: "border-l-red-500",
+        iconBg: "bg-red-50 text-red-600",
+        titleColor: "text-red-700",
+        title: "Không thể thực hiện",
+        Icon: AlertCircle
+      },
+      warning: {
+        border: "border-l-amber-500",
+        iconBg: "bg-amber-50 text-amber-600",
+        titleColor: "text-amber-700",
+        title: "Lưu ý",
+        Icon: AlertCircle
+      },
+      info: {
+        border: "border-l-blue-500",
+        iconBg: "bg-blue-50 text-blue-600",
+        titleColor: "text-blue-700",
+        title: "Thông báo mới",
+        Icon: Bell
+      }
+    }[toastType];
+
+    const StatusIcon = styles.Icon;
+
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className={`fixed bottom-5 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md w-[calc(100vw-2rem)] sm:w-auto bg-white text-slate-800 border border-slate-200/95 border-l-4 ${styles.border} px-4 py-3 rounded-xl shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] flex items-start gap-3 animate-in fade-in slide-in-from-bottom-4 pointer-events-auto`}
+      >
+        <div className={`w-7 h-7 rounded-full ${styles.iconBg} flex items-center justify-center shrink-0 mt-0.5`}>
+          <StatusIcon className="w-4 h-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className={`text-xs font-bold ${styles.titleColor} leading-tight`}>
+            {styles.title}
+          </p>
+          <p className="text-xs sm:text-sm font-medium text-slate-700 leading-snug mt-0.5 break-words">
+            {cleanMessage}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={dismissToast}
+          className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors shrink-0 cursor-pointer"
+          aria-label="Đóng thông báo"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+    );
   };
 
   // Tính toán số lượng thông báo chưa đọc
@@ -967,7 +1122,7 @@ export default function App() {
     return notifications.filter((n) => !n.isRead).length;
   }, [notifications]);
 
-  // Nạp danh sách thông báo từ API Backend (chỉ tải thông báo cá nhân khi người dùng đã đăng nhập)
+  // Nạp danh sách thông báo từ API Backend (chỉ tải thông báo cá nhân khi người dùng đã đăng nhập, tránh re-render nếu không đổi)
   const fetchNotifications = async () => {
     // Nếu chưa đăng nhập (khách vãng lai), đặt danh sách thông báo rỗng (0 thông báo)
     if (!currentUser) {
@@ -977,7 +1132,11 @@ export default function App() {
     try {
       const res = await api.getNotifications({ limit: 100 });
       if (res && res.success && Array.isArray(res.data)) {
-        setNotifications(res.data);
+        setNotifications((prev) => {
+          const prevSig = prev.map((n) => `${n.id}_${n.isRead}`).join("|");
+          const newSig = res.data.map((n) => `${n.id}_${n.isRead}`).join("|");
+          return prevSig === newSig ? prev : res.data;
+        });
       }
     } catch (err) {
       console.warn("⚠️ Không thể tải danh sách thông báo:", err);
@@ -987,6 +1146,18 @@ export default function App() {
   // Tự động tải thông báo khi khởi động ứng dụng hoặc khi người dùng đăng nhập/đăng xuất
   useEffect(() => {
     fetchNotifications();
+  }, [currentUser]);
+
+  // Tự động đồng bộ thông báo & danh mục ngầm giữa Admin và User (không cần F5)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (currentUser) {
+        fetchNotifications();
+      }
+      fetchCategories();
+    }, 4000);
+    return () => clearInterval(interval);
   }, [currentUser]);
 
   // Đồng bộ Real-time thông báo đa tab và cùng tab không cần tải lại trang
@@ -1390,70 +1561,123 @@ export default function App() {
     showToast("Đã đăng xuất tài khoản thành công. Giỏ hàng và dữ liệu phiên đã được xóa.");
   };
 
-  // Add to Cart - Ngăn chặn thêm giỏ hàng nếu chưa đăng nhập hoặc vượt quá số lượng tồn kho
-  const addToCart = (product: Product, quantity = 1) => {
+  // Add to Cart - Ngăn chặn thêm giỏ hàng nếu chưa đăng nhập hoặc vượt quá số lượng tồn kho thực tế
+  const addToCart = async (product: Product, quantity = 1): Promise<boolean> => {
     if (!currentUser) {
       showToast("Vui lòng đăng nhập tài khoản để thêm sản phẩm vào giỏ hàng!");
       setAuthTab("login");
       setIsAuthModalOpen(true);
-      return;
-    }
-    const maxStock = typeof product.stockQuantity === "number" ? product.stockQuantity : 999;
-    if (!product.inStock || maxStock <= 0) {
-      showToast("Sản phẩm hiện đang tạm hết hàng!");
-      return;
+      return false;
     }
 
-    const existing = cart.find((item) => item.product.id === product.id);
+    const fallbackProd = getLiveProduct(product);
+    // Luôn kiểm tra tồn kho mới nhất từ MongoDB để tránh dữ liệu giỏ hàng hoặc trang cũ bị lệch số lượng
+    const serverProd = await api.getProductById(product.id);
+    const effectiveProd = serverProd || fallbackProd;
+
+    if (serverProd) {
+      setStoreProducts((prev) => prev.map((p) => (p.id === serverProd.id ? serverProd : p)));
+      setProducts((prev) => prev.map((p) => (p.id === serverProd.id ? serverProd : p)));
+      setSelectedProduct((prev) => (prev && prev.id === serverProd.id ? serverProd : prev));
+    }
+
+    const maxStock =
+      typeof effectiveProd.stockQuantity === "number"
+        ? Math.max(0, effectiveProd.stockQuantity)
+        : (effectiveProd.inStock ? 25 : 0);
+    if (!effectiveProd.inStock || maxStock <= 0) {
+      showToast("Sản phẩm hiện đang tạm hết hàng!");
+      return false;
+    }
+
+    const existing = cartRef.current.find((item) => item.product.id === effectiveProd.id);
     const currentQtyInCart = existing ? existing.quantity : 0;
     if (currentQtyInCart + quantity > maxStock) {
-      showToast(`Kho chỉ còn ${maxStock} cuốn. Giỏ hàng của bạn hiện đã có ${currentQtyInCart} cuốn!`);
-      return;
+      showToast(
+        currentQtyInCart > 0
+          ? `Kho chỉ còn ${maxStock} cuốn. Giỏ hàng của bạn hiện đã có ${currentQtyInCart} cuốn!`
+          : `Sản phẩm "${effectiveProd.name}" trong kho chỉ còn ${maxStock} cuốn!`
+      );
+      return false;
     }
 
+    let addedSuccessfully = true;
     setCart((prev) => {
-      let nextCart: CartItem[];
-      const exists = prev.find((item) => item.product.id === product.id);
-      if (exists) {
-        nextCart = prev.map((item) =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + quantity }
-            : item
-        );
-      } else {
-        nextCart = [...prev, { product, quantity }];
+      const exists = prev.find((item) => item.product.id === effectiveProd.id);
+      const prevQty = exists ? exists.quantity : 0;
+      if (prevQty + quantity > maxStock) {
+        addedSuccessfully = false;
+        return prev;
       }
+      const nextCart = exists
+        ? prev.map((item) =>
+            item.product.id === effectiveProd.id
+              ? { ...item, product: effectiveProd, quantity: item.quantity + quantity }
+              : item
+          )
+        : [...prev, { product: effectiveProd, quantity }];
+      cartRef.current = nextCart;
       saveUserCart(nextCart, currentUser);
       return nextCart;
     });
+
+    if (!addedSuccessfully) {
+      showToast(`Kho chỉ còn ${maxStock} cuốn cho sản phẩm này!`);
+      return false;
+    }
+
     // Tự động tick chọn cuốn sách vừa thêm vào giỏ hàng
-    setSelectedCartIds((prev) => (prev.includes(product.id) ? prev : [...prev, product.id]));
-    showToast(`Đã thêm "${product.name.slice(0, 25)}..." vào giỏ hàng!`);
+    setSelectedCartIds((prev) => (prev.includes(effectiveProd.id) ? prev : [...prev, effectiveProd.id]));
+    showToast(`Đã thêm "${effectiveProd.name.slice(0, 25)}..." vào giỏ hàng!`);
+    return true;
   };
 
-  // Update Cart Quantity - Kiểm soát giới hạn tồn kho
-  const updateQuantity = (productId: string, delta: number) => {
+  // Update Cart Quantity - Kiểm soát giới hạn tồn kho theo dữ liệu thực tế từ MongoDB
+  const updateQuantity = async (productId: string, delta: number) => {
+    let liveProd =
+      storeProducts.find((p) => p.id === productId) ||
+      products.find((p) => p.id === productId) ||
+      cartRef.current.find((c) => c.product.id === productId)?.product;
+
+    if (delta > 0) {
+      const serverProd = await api.getProductById(productId);
+      if (serverProd) {
+        liveProd = serverProd;
+        setStoreProducts((prev) => prev.map((p) => (p.id === serverProd.id ? serverProd : p)));
+        setProducts((prev) => prev.map((p) => (p.id === serverProd.id ? serverProd : p)));
+      }
+    }
+
     setCart((prev) => {
       let limitHit = false;
       let availableMax = 0;
       const updated = prev
         .map((item) => {
           if (item.product.id === productId) {
-            const maxStock = typeof item.product.stockQuantity === "number" ? item.product.stockQuantity : 999;
+            const resolvedProd = liveProd || item.product;
+            const maxStock =
+              typeof resolvedProd.stockQuantity === "number"
+                ? Math.max(0, resolvedProd.stockQuantity)
+                : (resolvedProd.inStock ? 25 : 0);
             const newQty = item.quantity + delta;
-            if (delta > 0 && newQty > maxStock) {
+            if (delta > 0 && (!resolvedProd.inStock || newQty > maxStock)) {
               limitHit = true;
               availableMax = maxStock;
-              return item;
+              return { ...item, product: resolvedProd };
             }
-            return newQty > 0 ? { ...item, quantity: newQty } : null;
+            return newQty > 0 ? { ...item, product: resolvedProd, quantity: newQty } : null;
           }
           return item;
         })
         .filter(Boolean) as CartItem[];
       if (limitHit) {
-        showToast(`Kho chỉ còn tối đa ${availableMax} cuốn sản phẩm này!`);
+        showToast(
+          availableMax <= 0
+            ? "Sản phẩm này hiện đã hết hàng trong kho!"
+            : `Kho chỉ còn tối đa ${availableMax} cuốn sản phẩm này!`
+        );
       }
+      cartRef.current = updated;
       saveUserCart(updated, currentUser);
       return updated;
     });
@@ -1824,8 +2048,13 @@ export default function App() {
     setCurrentPage(1);
   }, [selectedCategory, debouncedStoreSearch, selectedPriceRange, selectedAuthor, selectedPublisher, selectedMinRating, sortBy, onlyInStock]);
 
-  // Hàm tải dữ liệu phân trang máy chủ cho Cửa Hàng kết nối 100% MongoDB
-  const fetchStoreProducts = async (page = currentPage, limit = itemsPerPage) => {
+  // Hàm tải dữ liệu phân trang máy chủ cho Cửa Hàng kết nối 100% MongoDB (hỗ trợ cập nhật ngầm không chớp màn hình)
+  const fetchStoreProducts = async (
+    page = currentPage,
+    limit = itemsPerPage,
+    forceRefresh = false,
+    isSilent = false
+  ) => {
     // Chuyển đổi khoảng giá sang giá trị số
     let minP: number | undefined;
     let maxP: number | undefined;
@@ -1840,7 +2069,7 @@ export default function App() {
     else if (sortBy === "rating") sortParam = "rating_desc";
 
     const cacheKey = `${page}-${limit}-${selectedCategory}-${debouncedStoreSearch}-${selectedPriceRange}-${selectedAuthor}-${selectedPublisher}-${selectedMinRating}-${sortBy}-${onlyInStock}`;
-    if (storePageCacheRef.current.has(cacheKey)) {
+    if (!forceRefresh && storePageCacheRef.current.has(cacheKey)) {
       const cached = storePageCacheRef.current.get(cacheKey)!;
       setStoreProducts(cached.data);
       setTotalStoreProducts(cached.count);
@@ -1857,7 +2086,9 @@ export default function App() {
       return; // Phản hồi tức thì 0ms!
     }
 
-    setIsLoadingStoreProducts(true);
+    if (!isSilent) {
+      setIsLoadingStoreProducts(true);
+    }
     try {
       const res = await api.getProducts({
         page,
@@ -1873,13 +2104,42 @@ export default function App() {
         publisher: selectedPublisher !== "all" ? selectedPublisher : undefined
       });
       if (res && res.data) {
-        setStoreProducts(res.data);
-        // Đồng bộ danh sách sản phẩm chung khi tải trang ban đầu mà không cần gọi trùng limit 200
-        if (products.length === 0 || products === INITIAL_BOOKS) {
-          setProducts(applyRatingBalancing(res.data));
-        }
         const count = res.count ?? res.totalAllCount ?? res.data.length;
         const totalP = res.totalPages || Math.ceil(count / limit) || 1;
+
+        setStoreProducts((prev) => {
+          const prevSig = prev.map((p) => `${p.id}_${p.stockQuantity}_${p.inStock}_${p.price}_${p.rating}_${p.reviewsCount}`).join("|");
+          const newSig = res.data.map((p) => `${p.id}_${p.stockQuantity}_${p.inStock}_${p.price}_${p.rating}_${p.reviewsCount}`).join("|");
+          return prevSig === newSig ? prev : res.data;
+        });
+
+        // Đồng bộ danh sách sản phẩm chung & chi tiết sách đang xem nếu có thay đổi tồn kho/giá
+        setProducts((prev) => {
+          if (prev.length === 0 || prev === INITIAL_BOOKS) {
+            return applyRatingBalancing(res.data);
+          }
+          const freshMap = new Map(res.data.map((p) => [p.id, p]));
+          let changed = false;
+          const next = prev.map((p) => {
+            const f = freshMap.get(p.id);
+            if (f && (f.stockQuantity !== p.stockQuantity || f.inStock !== p.inStock || f.price !== p.price || f.rating !== p.rating || f.reviewsCount !== p.reviewsCount)) {
+              changed = true;
+              return f;
+            }
+            return p;
+          });
+          return changed ? next : prev;
+        });
+
+        setSelectedProduct((prev) => {
+          if (!prev) return prev;
+          const matched = res.data.find((p) => p.id === prev.id);
+          if (matched && (matched.stockQuantity !== prev.stockQuantity || matched.inStock !== prev.inStock || matched.price !== prev.price || matched.rating !== prev.rating || matched.reviewsCount !== prev.reviewsCount)) {
+            return matched;
+          }
+          return prev;
+        });
+
         setTotalStoreProducts(count);
         setTotalStorePages(totalP);
         setHasFetchedStoreProducts(true);
@@ -1890,20 +2150,169 @@ export default function App() {
         });
       }
     } catch (err) {
-      console.error("Lỗi khi tải sản phẩm phân trang cửa hàng:", err);
-      // Khi có lỗi từ server, đánh dấu đã load và gán rỗng để không âm thầm fallback về 35 sách mẫu
-      setHasFetchedStoreProducts(true);
-      setStoreProducts([]);
-      setTotalStoreProducts(0);
-      setTotalStorePages(1);
+      if (!isSilent) {
+        console.error("Lỗi khi tải sản phẩm phân trang cửa hàng:", err);
+        // Khi có lỗi từ server, đánh dấu đã load và gán rỗng để không âm thầm fallback về 35 sách mẫu
+        setHasFetchedStoreProducts(true);
+        setStoreProducts([]);
+        setTotalStoreProducts(0);
+        setTotalStorePages(1);
+      }
     } finally {
-      setIsLoadingStoreProducts(false);
+      if (!isSilent) {
+        setIsLoadingStoreProducts(false);
+      }
     }
   };
 
   useEffect(() => {
     fetchStoreProducts(currentPage, itemsPerPage);
   }, [currentPage, itemsPerPage, selectedCategory, debouncedStoreSearch, selectedPriceRange, selectedAuthor, selectedPublisher, selectedMinRating, sortBy, onlyInStock]);
+
+  // Lấy bản ghi sản phẩm mới nhất từ storeProducts hoặc products trong bộ nhớ
+  const getLiveProduct = useCallback(
+    (prod: Product): Product => {
+      return (
+        storeProducts.find((p) => p.id === prod.id) ||
+        products.find((p) => p.id === prod.id) ||
+        prod
+      );
+    },
+    [storeProducts, products]
+  );
+
+  // Phát tín hiệu đồng bộ sản phẩm & tồn kho tức thì giữa Admin và Khách hàng
+  const broadcastProductsSync = useCallback(() => {
+    try {
+      const ch = new BroadcastChannel("bookstore_products_sync");
+      ch.postMessage({ type: "PRODUCTS_UPDATED" });
+      ch.close();
+    } catch {
+      // ignore
+    }
+    try {
+      window.dispatchEvent(new CustomEvent("bookstore_products_sync"));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Đồng bộ tồn kho & thông tin mới nhất từ MongoDB cho các sản phẩm đang nằm trong giỏ hàng
+  const syncCartProductsWithServer = useCallback(
+    async (targetIds?: string[]) => {
+      const itemsToSync = targetIds
+        ? cartRef.current.filter((it) => targetIds.includes(it.product.id))
+        : cartRef.current;
+      if (itemsToSync.length === 0) return;
+
+      const uniqueIds = Array.from(new Set(itemsToSync.map((it) => it.product.id)));
+      const fetchedList = await Promise.all(
+        uniqueIds.map((id) => api.getProductById(id).catch(() => null))
+      );
+      const freshMap = new Map<string, Product>();
+      fetchedList.forEach((p) => {
+        if (p) freshMap.set(p.id, p);
+      });
+      if (freshMap.size === 0) return;
+
+      setCart((prev) => {
+        let changed = false;
+        const nextCart = prev.map((item) => {
+          const fresh = freshMap.get(item.product.id);
+          if (!fresh) return item;
+          if (
+            fresh.stockQuantity !== item.product.stockQuantity ||
+            fresh.inStock !== item.product.inStock ||
+            fresh.price !== item.product.price ||
+            fresh.name !== item.product.name
+          ) {
+            changed = true;
+            return { ...item, product: fresh };
+          }
+          return item;
+        });
+        if (!changed) return prev;
+        cartRef.current = nextCart;
+        saveUserCart(nextCart, currentUser);
+        return nextCart;
+      });
+
+      setStoreProducts((prev) =>
+        prev.map((p) => freshMap.get(p.id) || p)
+      );
+      setProducts((prev) =>
+        prev.map((p) => freshMap.get(p.id) || p)
+      );
+      setSelectedProduct((prev) =>
+        prev && freshMap.has(prev.id) ? freshMap.get(prev.id)! : prev
+      );
+    },
+    [currentUser]
+  );
+
+  // Đồng bộ liên tục sản phẩm, tồn kho, giá bán & giỏ hàng giữa Admin và User (Real-time Broadcast + Silent Polling 4s không chớp màn hình)
+  useEffect(() => {
+    let channel: BroadcastChannel | null = null;
+    const handleProductsSyncSignal = () => {
+      storePageCacheRef.current.clear();
+      fetchStoreProducts(currentPage, itemsPerPage, true, true);
+      if (selectedProduct?.id) {
+        api.getProductById(selectedProduct.id).then((fresh) => {
+          if (fresh) setSelectedProduct((prev) => (prev && prev.id === fresh.id ? fresh : prev));
+        }).catch(() => {});
+      }
+      if (cartRef.current.length > 0) {
+        syncCartProductsWithServer();
+      }
+    };
+
+    try {
+      channel = new BroadcastChannel("bookstore_products_sync");
+      channel.onmessage = () => handleProductsSyncSignal();
+    } catch {
+      // ignore
+    }
+    window.addEventListener("bookstore_products_sync", handleProductsSyncSignal);
+
+    const syncProductsInterval = setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (activeTab === "admin") return;
+
+      if (activeTab === "products") {
+        if (selectedProduct?.id) {
+          api.getProductById(selectedProduct.id).then((fresh) => {
+            if (!fresh) return;
+            setSelectedProduct((prev) => {
+              if (!prev || prev.id !== fresh.id) return prev;
+              if (
+                prev.stockQuantity === fresh.stockQuantity &&
+                prev.inStock === fresh.inStock &&
+                prev.price === fresh.price &&
+                prev.rating === fresh.rating &&
+                prev.reviewsCount === fresh.reviewsCount &&
+                prev.name === fresh.name
+              ) {
+                return prev;
+              }
+              return fresh;
+            });
+          }).catch(() => {});
+        } else {
+          fetchStoreProducts(currentPage, itemsPerPage, true, true);
+        }
+      }
+
+      if ((activeTab === "cart" || isCheckoutOpen) && cartRef.current.length > 0) {
+        syncCartProductsWithServer();
+      }
+    }, 4000);
+
+    return () => {
+      channel?.close();
+      window.removeEventListener("bookstore_products_sync", handleProductsSyncSignal);
+      clearInterval(syncProductsInterval);
+    };
+  }, [activeTab, currentPage, itemsPerPage, selectedProduct?.id, isCheckoutOpen, selectedCategory, debouncedStoreSearch, selectedPriceRange, selectedAuthor, selectedPublisher, selectedMinRating, sortBy, onlyInStock, syncCartProductsWithServer]);
 
   // Khi có bộ lọc hoặc tìm kiếm hoặc đã nạp từ server, hiển thị kết quả máy chủ (kể cả 0 cuốn)
   const isStoreFilterActive = Boolean(debouncedStoreSearch || selectedCategory !== "Tất cả" || selectedPriceRange !== "all" || selectedAuthor !== "all" || selectedPublisher !== "all" || selectedMinRating > 0 || onlyInStock);
@@ -1988,9 +2397,10 @@ export default function App() {
     }
   }, [subtotal, appliedCouponCode, appliedCouponMinOrder, appliedCouponType, appliedCouponValue, appliedCouponMaxDiscount]);
 
-  // Xử lý tạo đơn hàng & điều hướng thanh toán chính xác (chỉ đặt các sản phẩm đã tick chọn)
-  const handleCheckoutSubmit = (e: React.FormEvent) => {
+  // Xử lý tạo đơn hàng & điều hướng thanh toán chính xác (chỉ đặt các sản phẩm đã tick chọn và xác nhận tồn kho với MongoDB)
+  const handleCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingOrder) return;
     // Bắt buộc phải đăng nhập tài khoản trước khi đặt hàng
     if (!currentUser) {
       showToast("Vui lòng đăng nhập tài khoản trước khi đặt hàng!");
@@ -2020,108 +2430,119 @@ export default function App() {
       showToast("Số điện thoại nhận hàng không hợp lệ (cần 10 chữ số, VD: 0905123456)!");
       return;
     }
+
     const generatedId = "DB-" + Math.floor(100000 + Math.random() * 900000);
-    setCurrentOrderId(generatedId);
-
-    // Lưu địa chỉ giao hàng vào danh sách địa chỉ đã sử dụng của khách hàng để gợi ý cho các lần sau
-    if (currentUser?.id && customerInfo.address?.trim()) {
-      try {
-        const key = `bookstore_saved_addresses_${currentUser.id}`;
-        const existing: string[] = JSON.parse(localStorage.getItem(key) || "[]");
-        const updated = Array.from(new Set([customerInfo.address.trim(), ...existing]));
-        localStorage.setItem(key, JSON.stringify(updated));
-      } catch {}
-    }
-
     // Ghi nhận chính xác số tiền cần thanh toán cho các sản phẩm đã tick chọn
     const orderTotalToPay = finalTotal;
-    setPaymentOrderTotal(orderTotalToPay);
-
     // Ghi nhận mã giảm giá và số tiền giảm thực tế vào đơn hàng
     const finalCouponCode = appliedCouponCode ? appliedCouponCode : undefined;
     const finalDiscountAmt = discountAmount > 0 ? discountAmount : (appliedDiscountAmount || 0);
 
-    const newOrder: OrderRecord = {
-      id: generatedId,
-      date: new Date().toLocaleDateString("vi-VN"),
-      items: [...selectedCartItems],
-      totalAmount: orderTotalToPay,
-      paymentMethod: customerInfo.paymentMethod,
-      status: "Chờ xác nhận", // Đơn hàng mới đặt sẽ tự động vào ô "Chờ xác nhận"
-      customerInfo: { ...customerInfo },
-      userId: currentUser.id,
-      userEmail: currentUser.email,
-      couponCode: finalCouponCode,
-      discountAmount: finalDiscountAmt,
-      isPaid: false,
-      isReviewed: false,
-    };
-
-    const updatedOrders = [newOrder, ...orders];
-    setOrders(updatedOrders);
+    setIsSubmittingOrder(true);
     try {
-      localStorage.setItem("bookstore_orders", JSON.stringify(updatedOrders));
-    } catch {
-      // ignore
-    }
-
-    // Gửi đơn hàng chỉ gồm các sản phẩm đã tick lên Backend / MongoDB
-    api.createOrder({
-      id: generatedId,
-      customerInfo: { ...customerInfo },
-      items: [...selectedCartItems],
-      totalAmount: orderTotalToPay,
-      paymentMethod: customerInfo.paymentMethod,
-      couponCode: finalCouponCode,
-      discountAmount: finalDiscountAmt,
-      isPaid: false
-    })
-      .then(() => {
-        fetchNotifications();
-        // Phát tín hiệu Real-time BroadcastChannel sang tab Admin SAU KHI MongoDB đã lưu và tăng usedCount
-        try {
-          const channel = new BroadcastChannel("bookstore_orders_sync");
-          channel.postMessage({
-            type: "ORDER_CREATED",
-            newOrder,
-            orders: updatedOrders,
-          });
-          channel.close();
-        } catch {
-          // ignore
-        }
-      })
-      .catch((err) => {
-        console.error("Lỗi khi đồng bộ đơn hàng lên MongoDB:", err);
+      // Gửi đơn hàng lên Backend MongoDB và CHỜ phản hồi kiểm tra tồn kho thực tế trước khi chốt đơn
+      const createRes = await api.createOrder({
+        id: generatedId,
+        customerInfo: { ...customerInfo },
+        items: [...selectedCartItems],
+        totalAmount: orderTotalToPay,
+        paymentMethod: customerInfo.paymentMethod,
+        couponCode: finalCouponCode,
+        discountAmount: finalDiscountAmt,
+        isPaid: false
       });
 
-    // Xóa khỏi giỏ hàng CHỈ các sản phẩm đã được tick mua, GIỮ LẠI các sản phẩm chưa tick mua
-    setCart((prev) => {
-      const remainingCart = prev.filter((item) => !selectedCartIds.includes(item.product.id));
-      saveUserCart(remainingCart, currentUser);
-      return remainingCart;
-    });
-    setSelectedCartIds([]);
-    setAppliedDiscount(0);
-    setPromoCode("");
-    setAppliedCouponCode(null);
-    setAppliedDiscountAmount(0);
-    setAppliedCouponMinOrder(0);
-    setAppliedCouponMaxDiscount(null);
+      const createdOrder: OrderRecord = createRes?.data || {
+        id: generatedId,
+        date: new Date().toLocaleDateString("vi-VN"),
+        items: [...selectedCartItems],
+        totalAmount: orderTotalToPay,
+        paymentMethod: customerInfo.paymentMethod,
+        status: "Chờ xác nhận",
+        customerInfo: { ...customerInfo },
+        userId: currentUser.id,
+        userEmail: currentUser.email,
+        couponCode: finalCouponCode,
+        discountAmount: finalDiscountAmt,
+        isPaid: false,
+        isReviewed: false,
+      };
 
-    // Đóng hoàn toàn Checkout modal
-    setIsCheckoutOpen(false);
-    setOrderSuccess(false);
+      setCurrentOrderId(createdOrder.id);
+      setPaymentOrderTotal(orderTotalToPay);
 
-    if (customerInfo.paymentMethod === "banking") {
-      setIsPaymentQROpen(true);
-    } else if (customerInfo.paymentMethod === "vnpay" || customerInfo.paymentMethod === "momo") {
-      setSimulatorMethod(customerInfo.paymentMethod as "vnpay" | "momo");
-      setIsPaymentSimulatorOpen(true);
-    } else {
-      // Đơn hàng COD Tiền mặt
-      switchTab("orders");
-      showToast("Đặt hàng thành công! Các sản phẩm chưa chọn vẫn được giữ lại trong giỏ hàng.");
+      // Lưu địa chỉ giao hàng vào danh sách địa chỉ đã sử dụng của khách hàng để gợi ý cho các lần sau
+      if (currentUser?.id && customerInfo.address?.trim()) {
+        try {
+          const key = `bookstore_saved_addresses_${currentUser.id}`;
+          const existing: string[] = JSON.parse(localStorage.getItem(key) || "[]");
+          const updated = Array.from(new Set([customerInfo.address.trim(), ...existing]));
+          localStorage.setItem(key, JSON.stringify(updated));
+        } catch {}
+      }
+
+      const updatedOrders = [createdOrder, ...orders];
+      setOrders(updatedOrders);
+      try {
+        localStorage.setItem("bookstore_orders", JSON.stringify(updatedOrders));
+      } catch {
+        // ignore
+      }
+
+      // Xóa khỏi giỏ hàng CHỈ các sản phẩm đã được tick mua, GIỮ LẠI các sản phẩm chưa tick mua
+      setCart((prev) => {
+        const remainingCart = prev.filter((item) => !selectedCartIds.includes(item.product.id));
+        cartRef.current = remainingCart;
+        saveUserCart(remainingCart, currentUser);
+        return remainingCart;
+      });
+      setSelectedCartIds([]);
+      setAppliedDiscount(0);
+      setPromoCode("");
+      setAppliedCouponCode(null);
+      setAppliedDiscountAmount(0);
+      setAppliedCouponMinOrder(0);
+      setAppliedCouponMaxDiscount(null);
+
+      // Đóng hoàn toàn Checkout modal
+      setIsCheckoutOpen(false);
+      setOrderSuccess(false);
+
+      // Làm mới lại tồn kho sản phẩm, thông báo & phát tín hiệu đồng bộ sang Admin ngay lập tức
+      storePageCacheRef.current.clear();
+      fetchStoreProducts(currentPage, itemsPerPage, true, true);
+      fetchNotifications();
+      broadcastProductsSync();
+      try {
+        const channel = new BroadcastChannel("bookstore_orders_sync");
+        channel.postMessage({
+          type: "ORDER_CREATED",
+          newOrder: createdOrder,
+          orders: updatedOrders,
+        });
+        channel.close();
+      } catch {
+        // ignore
+      }
+
+      if (customerInfo.paymentMethod === "banking") {
+        setIsPaymentQROpen(true);
+      } else if (customerInfo.paymentMethod === "vnpay" || customerInfo.paymentMethod === "momo") {
+        setSimulatorMethod(customerInfo.paymentMethod as "vnpay" | "momo");
+        setIsPaymentSimulatorOpen(true);
+      } else {
+        // Đơn hàng COD Tiền mặt
+        switchTab("orders");
+        showToast("Đặt hàng thành công! Các sản phẩm chưa chọn vẫn được giữ lại trong giỏ hàng.");
+      }
+    } catch (err: any) {
+      // Backend từ chối đơn (do hết hàng / đặt vượt tồn kho / sai mã giảm giá) -> báo lỗi rõ và đồng bộ lại số tồn kho
+      showToast(err?.message || "Không thể đặt hàng. Vui lòng kiểm tra lại số lượng tồn kho!", "error");
+      syncCartProductsWithServer(selectedCartItems.map((i) => i.product.id));
+      storePageCacheRef.current.clear();
+      fetchStoreProducts(currentPage, itemsPerPage, true, true);
+    } finally {
+      setIsSubmittingOrder(false);
     }
   };
 
@@ -2151,36 +2572,67 @@ export default function App() {
 
   // Product CRUD Handlers for Admin
   const handleAddProduct = (newProd: Product) => {
-    api.createProduct(newProd).catch(console.error);
+    api.createProduct(newProd)
+      .then(() => {
+        storePageCacheRef.current.clear();
+        fetchStoreProducts(currentPage, itemsPerPage, true, true);
+        broadcastProductsSync();
+      })
+      .catch(console.error);
     const updated = [newProd, ...products];
     setProducts(updated);
     showToast(`Đã thêm sản phẩm "${newProd.name}" thành công!`);
   };
 
   const handleUpdateProduct = (updatedProd: Product) => {
-    api.updateProduct(updatedProd.id, updatedProd).catch(console.error);
+    api.updateProduct(updatedProd.id, updatedProd)
+      .then(() => {
+        storePageCacheRef.current.clear();
+        fetchStoreProducts(currentPage, itemsPerPage, true, true);
+        broadcastProductsSync();
+      })
+      .catch(console.error);
     const updated = products.map((p) => (p.id === updatedProd.id ? updatedProd : p));
     setProducts(updated);
-    setCart((prev) =>
-      prev.map((item) =>
+    setStoreProducts((prev) => prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)));
+    setSelectedProduct((prev) => (prev && prev.id === updatedProd.id ? updatedProd : prev));
+    setCart((prev) => {
+      const nextCart = prev.map((item) =>
         item.product.id === updatedProd.id ? { ...item, product: updatedProd } : item
-      )
-    );
+      );
+      cartRef.current = nextCart;
+      saveUserCart(nextCart, currentUser);
+      return nextCart;
+    });
     showToast(`Đã cập nhật sản phẩm "${updatedProd.name}"!`);
   };
 
   const handleDeleteProduct = (productId: string) => {
-    api.deleteProduct(productId).catch(console.error);
+    api.deleteProduct(productId)
+      .then(() => {
+        storePageCacheRef.current.clear();
+        fetchStoreProducts(currentPage, itemsPerPage, true, true);
+        broadcastProductsSync();
+      })
+      .catch(console.error);
     const updated = products.filter((p) => p.id !== productId);
     setProducts(updated);
-    setCart((prev) => prev.filter((item) => item.product.id !== productId));
+    setStoreProducts((prev) => prev.filter((p) => p.id !== productId));
+    setCart((prev) => {
+      const nextCart = prev.filter((item) => item.product.id !== productId);
+      cartRef.current = nextCart;
+      saveUserCart(nextCart, currentUser);
+      return nextCart;
+    });
     showToast("Đã xóa sản phẩm khỏi hệ thống!");
   };
 
   const handleResetDefaultProducts = () => {
+    storePageCacheRef.current.clear();
     api.getProducts().then((res) => {
       if (res && res.data) setProducts(res.data);
     });
+    fetchStoreProducts(currentPage, itemsPerPage, true, true);
     showToast("Đã đồng bộ lại danh sách sản phẩm từ MongoDB!");
   };
 
@@ -2193,13 +2645,15 @@ export default function App() {
     try {
       await api.updateOrderStatus(orderId, newStatus, extraData);
       if (newStatus === "Đã hủy") {
-        showToast(`Đã hủy đơn hàng #${orderId} thành công!`);
+        showToast(`Đã hủy đơn hàng #${orderId} và hoàn trả số lượng sách về kho!`);
       } else {
         showToast(`Đã cập nhật đơn hàng #${orderId} sang "${newStatus}"!`);
       }
     } catch (err: any) {
       console.error("[App] Lỗi cập nhật trạng thái đơn hàng:", err);
-      showToast(err?.message || "Không thể cập nhật trạng thái đơn hàng. Vui lòng thử lại!");
+      showToast(err?.message || "Không thể cập nhật trạng thái đơn hàng. Vui lòng thử lại!", "error");
+      refreshOrders(true);
+      return;
     }
     const updated = orders.map((ord) =>
       ord.id === orderId
@@ -2219,8 +2673,24 @@ export default function App() {
       // ignore
     }
 
-    // Làm mới lại dữ liệu từ server MongoDB
-    refreshOrders();
+    // Làm mới lại dữ liệu từ server MongoDB (chạy ngầm để không chớp)
+    refreshOrders(orders.length > 0);
+    fetchNotifications();
+
+    // Khi hủy đơn, đồng bộ lại tồn kho & trạng thái Còn hàng ngay lập tức trên Storefront, Giỏ hàng và Admin
+    if (newStatus === "Đã hủy") {
+      const targetOrder = orders.find((o) => o.id === orderId);
+      const affectedIds = targetOrder?.items?.map((it) => it.product?.id).filter(Boolean) as string[] | undefined;
+      storePageCacheRef.current.clear();
+      fetchStoreProducts(currentPage, itemsPerPage, true, true);
+      syncCartProductsWithServer(affectedIds);
+      if (selectedProduct && affectedIds?.includes(selectedProduct.id)) {
+        api.getProductById(selectedProduct.id).then((fresh) => {
+          if (fresh) setSelectedProduct(fresh);
+        }).catch(() => {});
+      }
+      broadcastProductsSync();
+    }
 
     // Phát tín hiệu Real-time BroadcastChannel sang các tab khác của khách hàng (cập nhật 0ms)
     try {
@@ -2235,8 +2705,6 @@ export default function App() {
     } catch {
       // ignore
     }
-
-    showToast(`Đã đổi trạng thái đơn #${orderId} thành "${newStatus}"!`);
   };
 
   // Xác nhận đã nhận hàng (Ở phần chờ giao hàng -> chuyển sang Đánh giá)
@@ -2494,7 +2962,13 @@ export default function App() {
   };
 
   const handleDeleteOrder = (orderId: string) => {
-    api.deleteOrder(orderId).catch(console.error);
+    api.deleteOrder(orderId)
+      .then(() => {
+        storePageCacheRef.current.clear();
+        fetchStoreProducts(currentPage, itemsPerPage, true, true);
+        broadcastProductsSync();
+      })
+      .catch(console.error);
     const updated = orders.filter((ord) => ord.id !== orderId);
     setOrders(updated);
     showToast(`Đã xóa đơn hàng #${orderId}!`);
@@ -2617,12 +3091,7 @@ export default function App() {
     if (!hasAdminAccess) {
       return (
         <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 font-sans">
-          {toastMessage && (
-            <div className="fixed top-6 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-800/95 backdrop-blur-md text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4">
-              <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
-              <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
-            </div>
-          )}
+          {renderToastNotification()}
 
           <div className="bg-white rounded-3xl max-w-md w-full p-7 sm:p-8 shadow-lg border border-slate-200 space-y-6">
             <div className="text-center space-y-2">
@@ -2705,13 +3174,8 @@ export default function App() {
 
     return (
       <div className="min-h-screen bg-slate-100 text-slate-900 font-sans flex flex-col justify-between">
-        {/* Toast Notification - Chuyển lên góc trên bên phải để không che khuất nút thao tác */}
-        {toastMessage && (
-          <div className="fixed top-20 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-900/95 backdrop-blur-md text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 pointer-events-auto">
-            <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
-            <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
-          </div>
-        )}
+        {/* Toast Notification - Hiển thị rõ nét, dễ đọc ở góc dưới bên phải */}
+        {renderToastNotification()}
 
         {/* Giao diện Trang Quản Trị Độc Lập */}
         <div className="min-h-screen flex flex-col justify-between">
@@ -2819,13 +3283,8 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col justify-between">
       <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6 space-y-6">
-        {/* Toast Notification - Chuyển lên góc trên bên phải để không che khuất nút Đặt hàng và Checkout */}
-        {toastMessage && (
-          <div className="fixed top-20 right-4 sm:right-6 z-[9999] max-w-sm sm:max-w-md bg-slate-900/95 backdrop-blur-md text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center space-x-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 pointer-events-auto">
-            <Sparkles className="w-5 h-5 text-amber-400 shrink-0" />
-            <span className="text-xs sm:text-sm font-medium">{toastMessage}</span>
-          </div>
-        )}
+        {/* Toast Notification - Hiển thị rõ nét, dễ đọc ở góc dưới bên phải không che header */}
+        {renderToastNotification()}
 
           {/* Main Header / Store Navigation - Dính mượt mà trên cùng (Sticky Top-0) */}
           <header className="bg-white/95 backdrop-blur-md rounded-2xl p-2.5 sm:p-3.5 border border-slate-200/90 shadow-md shadow-slate-200/50 sticky top-0 z-40 transition-all">
@@ -5637,10 +6096,11 @@ export default function App() {
                     </button>
                     <button
                       type="submit"
-                      className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center justify-center space-x-2"
+                      disabled={isSubmittingOrder}
+                      className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center justify-center space-x-2 cursor-pointer"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Xác Nhận Đặt Hàng</span>
+                      <span>{isSubmittingOrder ? "Đang xử lý đơn hàng..." : "Xác Nhận Đặt Hàng"}</span>
                     </button>
                   </div>
                 </form>

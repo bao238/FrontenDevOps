@@ -344,6 +344,20 @@ export const api = {
     return { publishers: [], authors: [] };
   },
 
+  // 2.2. Lay chi tiet 1 san pham thuc te tu MongoDB (dung de dong bo ton kho & gia moi nhat)
+  async getProductById(id: string): Promise<Product | null> {
+    try {
+      const res = await apiFetch(`/products/${encodeURIComponent(id)}`);
+      if (res.ok) {
+        const json = await res.json();
+        return json.data || null;
+      }
+    } catch (err) {
+      console.error("❌ [API] Loi lay chi tiet san pham:", err);
+    }
+    return null;
+  },
+
   // 3. Thêm sản phẩm mới (Admin/Staff)
   async createProduct(product: Partial<Product>) {
     const res = await apiFetch("/products", {
@@ -402,13 +416,17 @@ export const api = {
     return { source: "empty", count: 0, totalPages: 1, currentPage: 1, data: [] };
   },
 
-  // 7. Tạo đơn hàng mới
+  // 7. Tạo đơn hàng mới (ném lỗi rõ ràng nếu backend từ chối do hết hàng / sai mã giảm giá)
   async createOrder(order: OrderPayload) {
     const res = await apiFetch("/orders", {
       method: "POST",
       body: JSON.stringify(order)
     });
-    return await parseJsonSafe(res);
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+      throw new Error(data.message || data.error || "Không thể tạo đơn hàng. Vui lòng kiểm tra lại tồn kho!");
+    }
+    return data;
   },
 
   // 8. Cập nhật trạng thái và dữ liệu liên quan của đơn hàng
@@ -417,7 +435,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ status, ...extraData })
     });
-    return await parseJsonSafe(res);
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+      throw new Error(data.message || data.error || "Cập nhật trạng thái đơn hàng thất bại");
+    }
+    return data;
   },
 
   // 9. Đăng nhập qua MongoDB (lưu JWT Token)

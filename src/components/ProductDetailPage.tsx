@@ -62,6 +62,11 @@ export default function ProductDetailPage({
   userOrders = []
 }: ProductDetailPageProps) {
   const [quantity, setQuantity] = useState(1);
+  // Tự động giới hạn lại số lượng đang chọn nếu tồn kho thực tế giảm xuống
+  useEffect(() => {
+    const maxStock = typeof product.stockQuantity === "number" ? Math.max(1, product.stockQuantity) : 999;
+    setQuantity((prev) => (prev > maxStock ? maxStock : prev));
+  }, [product.id, product.stockQuantity]);
   const [activeTab, setActiveTab] = useState<"specs" | "desc" | "reviews">("desc");
   const [isLiked, setIsLiked] = useState(false);
   const [copyNotification, setCopyNotification] = useState(false);

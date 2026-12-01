@@ -230,6 +230,12 @@ export default function CartPage({
                 {cart.map((item) => {
                   const lineTotal = item.product.price * item.quantity;
                   const isChecked = activeSelectedIds.includes(item.product.id);
+                  const maxStock =
+                    typeof item.product.stockQuantity === "number"
+                      ? Math.max(0, item.product.stockQuantity)
+                      : (item.product.inStock ? 25 : 0);
+                  const isOutOfStock = !item.product.inStock || maxStock <= 0;
+                  const isOverStock = !isOutOfStock && item.quantity > maxStock;
                   return (
                     <div
                       key={item.product.id}
@@ -312,25 +318,37 @@ export default function CartPage({
                             <button
                               type="button"
                               onClick={() => onUpdateQuantity(item.product.id, 1)}
-                              disabled={typeof item.product.stockQuantity === "number" && item.quantity >= item.product.stockQuantity}
+                              disabled={isOutOfStock || item.quantity >= maxStock}
                               className={`w-7 h-7 flex items-center justify-center rounded-lg transition-colors ${
-                                typeof item.product.stockQuantity === "number" && item.quantity >= item.product.stockQuantity
+                                isOutOfStock || item.quantity >= maxStock
                                   ? "text-slate-300 cursor-not-allowed bg-slate-100"
                                   : "hover:bg-white text-slate-600 hover:text-slate-900 cursor-pointer"
                               }`}
                               title={
-                                typeof item.product.stockQuantity === "number" && item.quantity >= item.product.stockQuantity
-                                  ? `Đã đạt giới hạn tối đa trong kho (${item.product.stockQuantity} cuốn)`
-                                  : "Tăng số lượng"
+                                isOutOfStock
+                                  ? "Sản phẩm hiện đã hết hàng trong kho"
+                                  : item.quantity >= maxStock
+                                    ? `Đã đạt giới hạn tối đa trong kho (${maxStock} cuốn)`
+                                    : "Tăng số lượng"
                               }
                             >
                               <Plus className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                          {typeof item.product.stockQuantity === "number" && item.product.stockQuantity <= 5 && (
-                            <span className="text-xs text-amber-600 font-semibold">
-                              (Kho còn: {item.product.stockQuantity})
+                          {isOutOfStock ? (
+                            <span className="text-xs text-red-600 font-bold">
+                              Đã hết hàng trong kho
                             </span>
+                          ) : isOverStock ? (
+                            <span className="text-xs text-red-600 font-bold">
+                              Vượt tồn kho (còn {maxStock} cuốn)
+                            </span>
+                          ) : (
+                            maxStock <= 5 && (
+                              <span className="text-xs text-amber-600 font-semibold">
+                                (Kho còn: {maxStock})
+                              </span>
+                            )
                           )}
                         </div>
 

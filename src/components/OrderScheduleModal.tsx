@@ -38,6 +38,8 @@ export default function OrderScheduleModal({
   const [deliveryTime, setDeliveryTime] = useState<string>("");
   const [shippingCarrier, setShippingCarrier] = useState<string>("Giao Hàng Nhanh (GHN)");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [minDateTimeLocal, setMinDateTimeLocal] = useState<string>("");
+  const [initialPickupTime, setInitialPickupTime] = useState<string>("");
 
   // Helper chuyển đổi Date sang chuỗi format input datetime-local (YYYY-MM-DDTHH:mm)
   const toDatetimeLocal = (date: Date) => {
@@ -53,17 +55,40 @@ export default function OrderScheduleModal({
   useEffect(() => {
     if (order && isOpen) {
       setErrorMsg(null);
-      // Mặc định thời gian lấy hàng là 2 tiếng sau
+      const nowFloor = new Date();
+      nowFloor.setSeconds(0, 0);
+      const nowStr = toDatetimeLocal(nowFloor);
+      setMinDateTimeLocal(nowStr);
+
+      // Mặc định thời gian lấy hàng là 2 tiếng sau (không bao giờ lấy mốc quá khứ khi xác nhận đơn mới)
       if (order.pickupTime) {
-        setPickupTime(toDatetimeLocal(new Date(order.pickupTime)));
+        const existingPickup = new Date(order.pickupTime);
+        const alreadyShipped = order.status !== "Chờ xác nhận" && order.status !== "Đang xử lý" && order.status !== "Chờ lấy hàng";
+        if (!isNaN(existingPickup.getTime()) && (existingPickup >= nowFloor || alreadyShipped)) {
+          const formatted = toDatetimeLocal(existingPickup);
+          setPickupTime(formatted);
+          setInitialPickupTime(formatted);
+        } else {
+          const defaultPickup = new Date(Date.now() + 2 * 3600 * 1000);
+          const formatted = toDatetimeLocal(defaultPickup);
+          setPickupTime(formatted);
+          setInitialPickupTime("");
+        }
       } else {
         const defaultPickup = new Date(Date.now() + 2 * 3600 * 1000);
         setPickupTime(toDatetimeLocal(defaultPickup));
+        setInitialPickupTime("");
       }
 
-      // Mặc định thời gian giao hàng là 24 tiếng sau
+      // Mặc định thời gian giao hàng là 24 tiếng sau (không chọn mốc quá khứ)
       if (order.deliveryTime) {
-        setDeliveryTime(toDatetimeLocal(new Date(order.deliveryTime)));
+        const existingDelivery = new Date(order.deliveryTime);
+        if (!isNaN(existingDelivery.getTime()) && existingDelivery >= nowFloor) {
+          setDeliveryTime(toDatetimeLocal(existingDelivery));
+        } else {
+          const defaultDelivery = new Date(Date.now() + 24 * 3600 * 1000);
+          setDeliveryTime(toDatetimeLocal(defaultDelivery));
+        }
       } else {
         const defaultDelivery = new Date(Date.now() + 24 * 3600 * 1000);
         setDeliveryTime(toDatetimeLocal(defaultDelivery));
@@ -72,6 +97,17 @@ export default function OrderScheduleModal({
       setShippingCarrier(order.shippingCarrier || "Giao Hàng Nhanh (GHN)");
     }
   }, [order, isOpen]);
+
+  // Tự động cập nhật mốc thời gian tối thiểu mỗi 15 giây khi modal đang mở
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = setInterval(() => {
+      const nowFloor = new Date();
+      nowFloor.setSeconds(0, 0);
+      setMinDateTimeLocal(toDatetimeLocal(nowFloor));
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [isOpen]);
 
   if (!isOpen || !order) return null;
 
@@ -117,6 +153,8 @@ export default function OrderScheduleModal({
 
     const pDate = new Date(pickupTime);
     const dDate = new Date(deliveryTime);
+    const nowFloor = new Date();
+    nowFloor.setSeconds(0, 0);
 
     if (isNaN(pDate.getTime())) {
       setErrorMsg("Thời gian lấy hàng không hợp lệ.");
@@ -124,6 +162,20 @@ export default function OrderScheduleModal({
     }
     if (isNaN(dDate.getTime())) {
       setErrorMsg("Thời gian giao hàng không hợp lệ.");
+      return;
+    }
+
+    const alreadyShipped = Boolean(
+      order && order.status !== "Chờ xác nhận" && order.status !== "Đang xử lý" && order.status !== "Chờ lấy hàng"
+    );
+    const pickupUnchangedWhenShipped = alreadyShipped && pickupTime === initialPickupTime;
+
+    if (!pickupUnchangedWhenShipped && pDate < nowFloor) {
+      setErrorMsg("Không thể chọn thời gian shipper lấy hàng ở trong quá khứ. Vui lòng chọn từ hiện tại trở đi!");
+      return;
+    }
+    if (dDate < nowFloor) {
+      setErrorMsg("Không thể chọn thời gian giao hàng dự kiến ở trong quá khứ. Vui lòng chọn từ hiện tại trở đi!");
       return;
     }
     if (dDate <= pDate) {
@@ -140,6 +192,9 @@ export default function OrderScheduleModal({
   };
 
   const isAlreadyConfirmed = Boolean(order && order.status !== "Chờ xác nhận" && order.status !== "Đang xử lý");
+  const isAlreadyShipped = Boolean(
+    order && order.status !== "Chờ xác nhận" && order.status !== "Đang xử lý" && order.status !== "Chờ lấy hàng"
+  );
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
@@ -207,9 +262,15 @@ export default function OrderScheduleModal({
             <input
               type="datetime-local"
               value={pickupTime}
+              min={isAlreadyShipped ? undefined : minDateTimeLocal}
               onChange={(e) => {
-                setPickupTime(e.target.value);
-                setErrorMsg(null);
+                const val = e.target.value;
+                setPickupTime(val);
+                if (val && minDateTimeLocal && val < minDateTimeLocal) {
+                  setErrorMsg("Không thể chọn thời gian shipper lấy hàng ở trong quá khứ!");
+                } else {
+                  setErrorMsg(null);
+                }
               }}
               required
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
@@ -261,9 +322,15 @@ export default function OrderScheduleModal({
             <input
               type="datetime-local"
               value={deliveryTime}
+              min={pickupTime && minDateTimeLocal && pickupTime > minDateTimeLocal ? pickupTime : minDateTimeLocal}
               onChange={(e) => {
-                setDeliveryTime(e.target.value);
-                setErrorMsg(null);
+                const val = e.target.value;
+                setDeliveryTime(val);
+                if (val && minDateTimeLocal && val < minDateTimeLocal) {
+                  setErrorMsg("Không thể chọn thời gian giao hàng dự kiến ở trong quá khứ!");
+                } else {
+                  setErrorMsg(null);
+                }
               }}
               required
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"

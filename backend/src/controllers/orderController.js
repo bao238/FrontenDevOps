@@ -234,22 +234,31 @@ exports.createOrder = async (req, res, next) => {
   };
 
   try {
-    // 0. Kiểm tra nghiêm ngặt số lượng tồn kho thực tế trong MongoDB trước khi cho phép tạo đơn hàng
+    // 0. Kiểm tra nghiêm ngặt và cộng dồn số lượng tồn kho thực tế trong MongoDB trước khi cho phép tạo đơn hàng
+    const requestedByProdId = new Map();
     if (Array.isArray(items) && items.length > 0) {
       for (const it of items) {
         const prodId = it.product?.id;
-        const requestedQty = Number(it.quantity) || 1;
+        const requestedQty = Math.max(1, Number(it.quantity) || 1);
         if (prodId) {
-          const currentProd = await Product.findOne({ id: prodId }).lean();
-          if (!currentProd) {
-            return res.status(400).json({ message: `Sản phẩm "${it.product?.name || prodId}" không tồn tại trên hệ thống.` });
-          }
-          const availableStock = typeof currentProd.stockQuantity === 'number' ? currentProd.stockQuantity : 0;
-          if (!currentProd.inStock || availableStock < requestedQty) {
-            return res.status(400).json({
-              message: `Sản phẩm "${currentProd.name}" trong kho chỉ còn ${availableStock} cuốn, không đủ số lượng (${requestedQty} cuốn) bạn đặt mua!`
-            });
-          }
+          const prevEntry = requestedByProdId.get(prodId) || { qty: 0, name: it.product?.name || prodId };
+          requestedByProdId.set(prodId, { qty: prevEntry.qty + requestedQty, name: prevEntry.name });
+        }
+      }
+
+      for (const [prodId, info] of requestedByProdId.entries()) {
+        const currentProd = await Product.findOne({ id: prodId }).lean();
+        if (!currentProd) {
+          return res.status(400).json({ message: `Sản phẩm "${info.name}" không tồn tại trên hệ thống.` });
+        }
+        const availableStock = typeof currentProd.stockQuantity === 'number' ? currentProd.stockQuantity : (currentProd.inStock ? 25 : 0);
+        const actuallyInStock = availableStock > 0 && currentProd.inStock !== false;
+        if (!actuallyInStock || availableStock < info.qty) {
+          return res.status(400).json({
+            message: availableStock <= 0
+              ? `Sản phẩm "${currentProd.name}" hiện đã hết hàng trong kho!`
+              : `Sản phẩm "${currentProd.name}" trong kho chỉ còn ${availableStock} cuốn, không đủ số lượng (${info.qty} cuốn) bạn đặt mua!`
+          });
         }
       }
     }
@@ -281,6 +290,40 @@ exports.createOrder = async (req, res, next) => {
       }
     }
 
+    // 0.2 Trừ tồn kho nguyên tử (Atomic decrement) để chống đặt vượt số lượng khi có nhiều thao tác cùng lúc
+    const decrementedItems = [];
+    for (const [prodId, info] of requestedByProdId.entries()) {
+      const updatedProd = await Product.findOneAndUpdate(
+        { id: prodId, stockQuantity: { $gte: info.qty } },
+        { $inc: { stockQuantity: -info.qty } },
+        { new: true }
+      );
+      if (!updatedProd) {
+        // Hoàn lại tồn kho cho các sản phẩm đã trừ trước đó nếu có sản phẩm không đủ số lượng
+        for (const rollback of decrementedItems) {
+          const rbProd = await Product.findOneAndUpdate(
+            { id: rollback.prodId },
+            { $inc: { stockQuantity: rollback.qty } },
+            { new: true }
+          );
+          if (rbProd && rbProd.stockQuantity > 0) {
+            await Product.updateOne({ id: rollback.prodId }, { $set: { inStock: true } });
+          }
+        }
+        const latestProd = await Product.findOne({ id: prodId }).lean();
+        const latestStock = typeof latestProd?.stockQuantity === 'number' ? latestProd.stockQuantity : 0;
+        return res.status(400).json({
+          message: latestStock <= 0
+            ? `Sản phẩm "${latestProd?.name || info.name}" vừa hết hàng trong kho!`
+            : `Sản phẩm "${latestProd?.name || info.name}" trong kho chỉ còn ${latestStock} cuốn, không đủ số lượng (${info.qty} cuốn) bạn đặt mua!`
+        });
+      }
+      decrementedItems.push({ prodId, qty: info.qty });
+      if (updatedProd.stockQuantity <= 0) {
+        await Product.updateOne({ id: prodId }, { $set: { inStock: false, stockQuantity: 0 } });
+      }
+    }
+
     // 1. Lưu bản ghi vào bảng Orders
     const created = await Order.create(newOrder);
 
@@ -295,21 +338,6 @@ exports.createOrder = async (req, res, next) => {
         quantity: Number(it.quantity) || 1
       }));
       await OrderItem.insertMany(orderItemDocs);
-
-      // 3. Tự động trừ số lượng sách tồn kho trong collection products
-      for (const it of items) {
-        if (it.product && it.product.id) {
-          const qty = Number(it.quantity) || 1;
-          const updatedProd = await Product.findOneAndUpdate(
-            { id: it.product.id },
-            { $inc: { stockQuantity: -qty } },
-            { new: true }
-          );
-          if (updatedProd && updatedProd.stockQuantity <= 0) {
-            await Product.updateOne({ id: it.product.id }, { inStock: false, stockQuantity: 0 });
-          }
-        }
-      }
     }
 
     // 4. Nếu đơn hàng sử dụng mã giảm giá, tự động tăng số lượt đã sử dụng (usedCount) của coupon trong MongoDB
@@ -418,8 +446,24 @@ exports.updateOrderStatus = async (req, res, next) => {
     }
     if (req.body.paymentMethod !== undefined) updateData.paymentMethod = String(req.body.paymentMethod);
     if (req.body.isPaid !== undefined) updateData.isPaid = Boolean(req.body.isPaid);
-    if (req.body.pickupTime !== undefined) updateData.pickupTime = req.body.pickupTime;
-    if (req.body.deliveryTime !== undefined) updateData.deliveryTime = req.body.deliveryTime;
+    // Không cho phép chỉnh thời gian hẹn lấy hàng / giao hàng về quá khứ
+    const nowToleranceMs = Date.now() - 2 * 60 * 1000;
+    if (req.body.pickupTime !== undefined && req.body.pickupTime !== null) {
+      const pTime = new Date(req.body.pickupTime);
+      const isPickupChanged = !existingOrder.pickupTime || new Date(existingOrder.pickupTime).getTime() !== pTime.getTime();
+      if (isNaN(pTime.getTime()) || (isPickupChanged && pTime.getTime() < nowToleranceMs)) {
+        return res.status(400).json({ message: 'Thời gian shipper lấy hàng không được nằm trong quá khứ.' });
+      }
+      updateData.pickupTime = req.body.pickupTime;
+    }
+    if (req.body.deliveryTime !== undefined && req.body.deliveryTime !== null) {
+      const dTime = new Date(req.body.deliveryTime);
+      const isDeliveryChanged = !existingOrder.deliveryTime || new Date(existingOrder.deliveryTime).getTime() !== dTime.getTime();
+      if (isNaN(dTime.getTime()) || (isDeliveryChanged && dTime.getTime() < nowToleranceMs)) {
+        return res.status(400).json({ message: 'Thời gian giao hàng dự kiến không được nằm trong quá khứ.' });
+      }
+      updateData.deliveryTime = req.body.deliveryTime;
+    }
     if (req.body.shippingCarrier !== undefined) updateData.shippingCarrier = req.body.shippingCarrier;
     if (req.body.isReviewed !== undefined) updateData.isReviewed = req.body.isReviewed;
     if (req.body.reviewRating !== undefined) updateData.reviewRating = req.body.reviewRating;
@@ -434,7 +478,7 @@ exports.updateOrderStatus = async (req, res, next) => {
       { new: true }
     );
 
-    // Nếu đơn hàng bị hủy, hoàn lại lượt sử dụng cho mã giảm giá và hoàn trả số lượng tồn kho trong MongoDB
+    // Nếu đơn hàng bị hủy, hoàn lại lượt sử dụng cho mã giảm giá và hoàn trả số lượng tồn kho kèm mở lại trạng thái Còn hàng trong MongoDB
     if (req.body.status === 'Đã hủy' && existingOrder.status !== 'Đã hủy') {
       if (existingOrder.couponCode) {
         await Coupon.findOneAndUpdate(
@@ -446,11 +490,19 @@ exports.updateOrderStatus = async (req, res, next) => {
         for (const it of existingOrder.items) {
           const prodId = it.product?.id;
           const qty = Number(it.quantity) || 1;
-          if (prodId) {
-            await Product.findOneAndUpdate(
+          if (prodId && qty > 0) {
+            const restoredProd = await Product.findOneAndUpdate(
               { id: prodId },
-              { $inc: { stockQuantity: qty } }
+              { $inc: { stockQuantity: qty } },
+              { new: true }
             );
+            // Tự động bật lại inStock = true khi số lượng kho sau khi hoàn > 0
+            if (restoredProd && restoredProd.stockQuantity > 0 && !restoredProd.inStock) {
+              await Product.updateOne(
+                { id: prodId },
+                { $set: { inStock: true } }
+              );
+            }
           }
         }
       }
@@ -504,6 +556,30 @@ exports.deleteOrder = async (req, res, next) => {
     const deleted = await Order.findOneAndDelete({ id: req.params.id });
     if (!deleted) {
       return res.status(404).json({ message: 'Không tìm thấy đơn hàng cần xóa' });
+    }
+
+    // Nếu đơn hàng bị xóa chưa hủy và chưa hoàn tất, hoàn trả lại số lượng tồn kho kèm bật lại Còn hàng
+    if (
+      deleted.status !== 'Đã hủy' &&
+      deleted.status !== 'Hoàn tất' &&
+      deleted.status !== 'Đã giao' &&
+      Array.isArray(deleted.items) &&
+      deleted.items.length > 0
+    ) {
+      for (const it of deleted.items) {
+        const prodId = it.product?.id;
+        const qty = Number(it.quantity) || 1;
+        if (prodId && qty > 0) {
+          const restoredProd = await Product.findOneAndUpdate(
+            { id: prodId },
+            { $inc: { stockQuantity: qty } },
+            { new: true }
+          );
+          if (restoredProd && restoredProd.stockQuantity > 0 && !restoredProd.inStock) {
+            await Product.updateOne({ id: prodId }, { $set: { inStock: true } });
+          }
+        }
+      }
     }
 
     // Nếu đơn hàng bị xóa có sử dụng mã giảm giá, hoàn lại lượt sử dụng cho mã giảm giá trong MongoDB

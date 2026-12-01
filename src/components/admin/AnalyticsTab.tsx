@@ -33,24 +33,33 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
   const [rankingTab, setRankingTab] = useState<"books" | "vip">("books");
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
 
-  // Tải báo cáo phân tích tổng hợp từ MongoDB
-  const fetchAnalytics = async () => {
-    setIsLoading(true);
+  // Tải báo cáo phân tích tổng hợp từ MongoDB (hỗ trợ cập nhật ngầm không chớp)
+  const fetchAnalytics = async (isSilent = false) => {
+    if (!isSilent) setIsLoading(true);
     try {
       const data = await api.getAnalyticsSummary();
       if (data) {
         setAnalytics(data);
       }
     } catch (err) {
-      console.error("❌ Lỗi tải báo cáo phân tích doanh thu:", err);
+      if (!isSilent) console.error("❌ Lỗi tải báo cáo phân tích doanh thu:", err);
     } finally {
-      setIsLoading(false);
+      if (!isSilent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
     fetchAnalytics();
   }, [orders]);
+
+  useEffect(() => {
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchAnalytics(true);
+      }
+    }, 5000);
+    return () => clearInterval(syncInterval);
+  }, []);
 
   // Định dạng hiển thị tiền tệ VNĐ
   const formatVND = (amount: number) => {
@@ -394,7 +403,7 @@ export default function AnalyticsTab({ orders }: AnalyticsTabProps) {
 
           <button
             type="button"
-            onClick={fetchAnalytics}
+            onClick={() => fetchAnalytics()}
             disabled={isLoading}
             className="p-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50 cursor-pointer"
             title="Làm mới dữ liệu từ MongoDB"

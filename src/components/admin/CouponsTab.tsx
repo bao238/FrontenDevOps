@@ -45,35 +45,44 @@ export default function CouponsTab() {
   // State Modal Xác nhận Xóa
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  // Tải danh sách mã giảm giá từ MongoDB
-  const fetchCoupons = async () => {
-    setIsLoading(true);
+  // Tải danh sách mã giảm giá từ MongoDB (hỗ trợ cập nhật ngầm không chớp)
+  const fetchCoupons = async (isSilent = false) => {
+    if (!isSilent) setIsLoading(true);
     try {
       const data = await api.getCoupons();
       setCoupons(data);
     } catch (err) {
-      console.error("❌ Lỗi tải danh sách coupon:", err);
+      if (!isSilent) console.error("❌ Lỗi tải danh sách coupon:", err);
     } finally {
-      setIsLoading(false);
+      if (!isSilent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
     fetchCoupons();
-    // Lắng nghe tín hiệu đặt hàng từ BroadcastChannel để cập nhật số lượt dùng tức thì 0ms
+    let channel: BroadcastChannel | null = null;
+    // Lắng nghe tín hiệu đặt hàng / hủy đơn từ BroadcastChannel để cập nhật số lượt dùng tức thì 0ms
     try {
-      const channel = new BroadcastChannel("bookstore_orders_sync");
+      channel = new BroadcastChannel("bookstore_orders_sync");
       channel.onmessage = (event) => {
-        if (event.data?.type === "ORDER_CREATED") {
-          fetchCoupons();
+        if (event.data?.type === "ORDER_CREATED" || event.data?.type === "ORDER_STATUS_UPDATED") {
+          fetchCoupons(true);
         }
-      };
-      return () => {
-        channel.close();
       };
     } catch {
       // ignore
     }
+
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchCoupons(true);
+      }
+    }, 4000);
+
+    return () => {
+      channel?.close();
+      clearInterval(syncInterval);
+    };
   }, []);
 
   // Mở modal tạo mới mã giảm giá
@@ -243,7 +252,7 @@ export default function CouponsTab() {
 
         <div className="flex items-center space-x-2 shrink-0">
           <button
-            onClick={fetchCoupons}
+            onClick={() => fetchCoupons()}
             disabled={isLoading}
             className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
             title="Làm mới từ MongoDB"

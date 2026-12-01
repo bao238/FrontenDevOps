@@ -51,21 +51,27 @@ export default function CategoriesTab() {
   // Modal Delete
   const [deletingCategory, setDeletingCategory] = useState<CategoryItem | null>(null);
 
-  // Tải danh sách thể loại từ MongoDB
-  const fetchCategories = async () => {
-    setIsLoading(true);
+  // Tải danh sách thể loại từ MongoDB (hỗ trợ cập nhật ngầm không chớp)
+  const fetchCategories = async (isSilent = false) => {
+    if (!isSilent) setIsLoading(true);
     try {
       const data = await api.getCategories();
       setCategories(data);
     } catch (err) {
-      console.error("❌ Lỗi tải danh mục thể loại:", err);
+      if (!isSilent) console.error("❌ Lỗi tải danh mục thể loại:", err);
     } finally {
-      setIsLoading(false);
+      if (!isSilent) setIsLoading(false);
     }
   };
 
   useEffect(() => {
     fetchCategories();
+    const syncInterval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchCategories(true);
+      }
+    }, 5000);
+    return () => clearInterval(syncInterval);
   }, []);
 
   // Mở modal tạo mới
@@ -232,7 +238,7 @@ export default function CategoriesTab() {
 
         <div className="flex items-center space-x-2 shrink-0">
           <button
-            onClick={fetchCategories}
+            onClick={() => fetchCategories()}
             disabled={isLoading}
             className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors disabled:opacity-50"
             title="Làm mới từ MongoDB"

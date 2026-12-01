@@ -24,6 +24,20 @@ async function connectDB() {
     isConnected = true;
     console.log(`✅ [Database] Kết nối thành công tới MongoDB (${mongoose.connection.name})!`);
     await seedData();
+    // Tự động đồng bộ trạng thái inStock cho các sách có tồn kho > 0 nhưng bị đánh dấu hết hàng
+    try {
+      const Product = require('../models/Product');
+      await Product.updateMany(
+        { stockQuantity: { $gt: 0 }, inStock: false },
+        { $set: { inStock: true } }
+      );
+      await Product.updateMany(
+        { stockQuantity: { $lte: 0 }, inStock: true },
+        { $set: { inStock: false, stockQuantity: 0 } }
+      );
+    } catch (syncErr) {
+      console.warn('⚠️ [Database] Không thể đồng bộ lại trạng thái tồn kho:', syncErr.message);
+    }
     return mongoose.connection;
   } catch (err) {
     isConnected = false;

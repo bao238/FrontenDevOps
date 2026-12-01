@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   User,
   Mail,
@@ -28,73 +28,13 @@ import { UserProfile, OrderRecord } from "../App";
 import { OrderTabKey } from "./MyOrdersPage";
 import { api } from "../services/api";
 import { SearchableSelect } from "./SearchableSelect";
+import {
+  getProvinces,
+  getDistrictsByProvinceCode,
+  getWardsByDistrictCode
+} from "sub-vn";
 
-// Danh sách 63 Tỉnh / Thành phố Việt Nam phục vụ droplist chọn nơi ở
-const VIETNAM_PROVINCES: string[] = [
-  "Đà Nẵng",
-  "Hà Nội",
-  "TP. Hồ Chí Minh",
-  "Cần Thơ",
-  "Hải Phòng",
-  "Huế",
-  "An Giang",
-  "Bà Rịa - Vũng Tàu",
-  "Bắc Giang",
-  "Bắc Kạn",
-  "Bạc Liêu",
-  "Bắc Ninh",
-  "Bến Tre",
-  "Bình Định",
-  "Bình Dương",
-  "Bình Phước",
-  "Bình Thuận",
-  "Cà Mau",
-  "Cao Bằng",
-  "Đắk Lắk",
-  "Đắk Nông",
-  "Điện Biên",
-  "Đồng Nai",
-  "Đồng Tháp",
-  "Gia Lai",
-  "Hà Giang",
-  "Hà Nam",
-  "Hà Tĩnh",
-  "Hải Dương",
-  "Hậu Giang",
-  "Hòa Bình",
-  "Hưng Yên",
-  "Khánh Hòa",
-  "Kiên Giang",
-  "Kon Tum",
-  "Lai Châu",
-  "Lâm Đồng",
-  "Lạng Sơn",
-  "Lào Cai",
-  "Long An",
-  "Nam Định",
-  "Nghệ An",
-  "Ninh Bình",
-  "Ninh Thuận",
-  "Phú Thọ",
-  "Phú Yên",
-  "Quảng Bình",
-  "Quảng Nam",
-  "Quảng Ngãi",
-  "Quảng Ninh",
-  "Quảng Trị",
-  "Sóc Trăng",
-  "Sơn La",
-  "Tây Ninh",
-  "Thái Bình",
-  "Thái Nguyên",
-  "Thanh Hóa",
-  "Tiền Giang",
-  "Trà Vinh",
-  "Tuyên Quang",
-  "Vĩnh Long",
-  "Vĩnh Phúc",
-  "Yên Bái"
-];
+const ALL_VN_PROVINCES = getProvinces();
 
 interface ProfilePageProps {
   currentUser: UserProfile | null;
@@ -137,36 +77,146 @@ export default function ProfilePage({
   const [email, setEmail] = useState(currentUser?.email || "");
   const [phone, setPhone] = useState(currentUser?.phone || "");
   const [address, setAddress] = useState(currentUser?.address || "");
-  // Tự động nhận diện Tỉnh / Thành phố đang ở từ địa chỉ hiện tại
-  const matchedProvince =
-    VIETNAM_PROVINCES.find((prov) =>
-      address.toLowerCase().includes(prov.toLowerCase())
-    ) || "";
+  const [selectedProvinceCode, setSelectedProvinceCode] = useState("");
+  const [selectedDistrictCode, setSelectedDistrictCode] = useState("");
+  const [selectedWardCode, setSelectedWardCode] = useState("");
+  const [streetDetail, setStreetDetail] = useState("");
 
-  // Hàm cập nhật Tỉnh / Thành phố vào ô địa chỉ chi tiết một cách thông minh
-  const handleSelectProvince = (province: string) => {
-    if (!province) return;
-    const trimmed = address.trim();
-    if (!trimmed) {
-      setAddress(province);
+  // Chuẩn hóa tên địa danh để so khớp linh hoạt với địa chỉ cũ của người dùng
+  const normalizeGeoName = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/^(thành phố|tỉnh|quận|huyện|thị xã|phường|xã|thị trấn)\s+/i, "")
+      .trim();
+
+  // Tự động phân tích địa chỉ sẵn có thành Tỉnh/TP, Quận/Huyện, Phường/Xã và Số nhà/đường
+  useEffect(() => {
+    const rawAddr = (currentUser?.address || "").trim();
+    if (!rawAddr) {
+      setSelectedProvinceCode("");
+      setSelectedDistrictCode("");
+      setSelectedWardCode("");
+      setStreetDetail("");
       return;
     }
-    const existingMatched = VIETNAM_PROVINCES.find((p) =>
-      trimmed.toLowerCase().includes(p.toLowerCase())
+
+    const lowerAddr = rawAddr.toLowerCase();
+    const matchedProv = ALL_VN_PROVINCES.find(
+      (p) =>
+        lowerAddr.includes(p.name.toLowerCase()) ||
+        lowerAddr.includes(normalizeGeoName(p.name))
     );
-    if (existingMatched) {
-      if (trimmed.toLowerCase() === existingMatched.toLowerCase()) {
-        setAddress(province);
-      } else {
-        const regex = new RegExp(`(,\\s*)?${existingMatched.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i");
-        if (regex.test(trimmed)) {
-          setAddress(trimmed.replace(regex, `, ${province}`).replace(/^,\s*/, ""));
-        } else if (!trimmed.toLowerCase().includes(province.toLowerCase())) {
-          setAddress(`${trimmed}, ${province}`);
-        }
-      }
+
+    if (!matchedProv) {
+      setSelectedProvinceCode("");
+      setSelectedDistrictCode("");
+      setSelectedWardCode("");
+      setStreetDetail(rawAddr);
+      return;
+    }
+
+    setSelectedProvinceCode(matchedProv.code);
+    const districts = getDistrictsByProvinceCode(matchedProv.code);
+    const matchedDist = districts.find(
+      (d) =>
+        lowerAddr.includes(d.name.toLowerCase()) ||
+        lowerAddr.includes(normalizeGeoName(d.name))
+    );
+
+    let matchedWard: { code: string; name: string } | undefined;
+    if (matchedDist) {
+      setSelectedDistrictCode(matchedDist.code);
+      const wards = getWardsByDistrictCode(matchedDist.code);
+      matchedWard = wards.find(
+        (w) =>
+          lowerAddr.includes(w.name.toLowerCase()) ||
+          lowerAddr.includes(normalizeGeoName(w.name))
+      );
+      setSelectedWardCode(matchedWard ? matchedWard.code : "");
     } else {
-      setAddress(`${trimmed}, ${province}`);
+      setSelectedDistrictCode("");
+      setSelectedWardCode("");
+    }
+
+    // Trích phần số nhà / tên đường còn lại (loại bỏ các cấp hành chính đã khớp)
+    const parts = rawAddr
+      .split(",")
+      .map((p) => p.trim())
+      .filter((part) => {
+        const lp = part.toLowerCase();
+        if (lp === matchedProv.name.toLowerCase() || lp === normalizeGeoName(matchedProv.name)) return false;
+        if (matchedDist && (lp === matchedDist.name.toLowerCase() || lp === normalizeGeoName(matchedDist.name))) return false;
+        if (matchedWard && (lp === matchedWard.name.toLowerCase() || lp === normalizeGeoName(matchedWard.name))) return false;
+        return Boolean(part);
+      });
+    setStreetDetail(parts.join(", "));
+  }, [currentUser?.address]);
+
+  const provinceOptions = useMemo(
+    () => ALL_VN_PROVINCES.map((p) => ({ value: p.code, label: p.name })),
+    []
+  );
+
+  const districtOptions = useMemo(() => {
+    if (!selectedProvinceCode) return [];
+    return getDistrictsByProvinceCode(selectedProvinceCode).map((d) => ({
+      value: d.code,
+      label: d.name
+    }));
+  }, [selectedProvinceCode]);
+
+  const wardOptions = useMemo(() => {
+    if (!selectedDistrictCode) return [];
+    return getWardsByDistrictCode(selectedDistrictCode).map((w) => ({
+      value: w.code,
+      label: w.name
+    }));
+  }, [selectedDistrictCode]);
+
+  // Ghép địa chỉ chuẩn 4 cấp mỗi khi người dùng thay đổi Tỉnh / Quận / Phường / Số nhà
+  const composeFullAddress = (
+    streetVal: string,
+    wardCode: string,
+    districtCode: string,
+    provinceCode: string
+  ) => {
+    const provObj = ALL_VN_PROVINCES.find((p) => p.code === provinceCode);
+    const distObj = provinceCode
+      ? getDistrictsByProvinceCode(provinceCode).find((d) => d.code === districtCode)
+      : undefined;
+    const wardObj = districtCode
+      ? getWardsByDistrictCode(districtCode).find((w) => w.code === wardCode)
+      : undefined;
+
+    return [streetVal.trim(), wardObj?.name, distObj?.name, provObj?.name]
+      .filter(Boolean)
+      .join(", ");
+  };
+
+  const handleProvinceChange = (provCode: string) => {
+    setSelectedProvinceCode(provCode);
+    setSelectedDistrictCode("");
+    setSelectedWardCode("");
+    setAddress(composeFullAddress(streetDetail, "", "", provCode));
+  };
+
+  const handleDistrictChange = (distCode: string) => {
+    setSelectedDistrictCode(distCode);
+    setSelectedWardCode("");
+    setAddress(composeFullAddress(streetDetail, "", distCode, selectedProvinceCode));
+  };
+
+  const handleWardChange = (wardCode: string) => {
+    setSelectedWardCode(wardCode);
+    setAddress(composeFullAddress(streetDetail, wardCode, selectedDistrictCode, selectedProvinceCode));
+  };
+
+  const handleStreetDetailChange = (val: string) => {
+    setStreetDetail(val);
+    if (selectedProvinceCode) {
+      setAddress(composeFullAddress(val, selectedWardCode, selectedDistrictCode, selectedProvinceCode));
+    } else {
+      setAddress(val);
     }
   };
   const [avatarUrl, setAvatarUrl] = useState(currentUser?.avatarUrl || "");
@@ -745,45 +795,73 @@ export default function ProfilePage({
                   </span>
                 </div>
 
-                {/* Droplist chọn Tỉnh / Thành phố đang ở (63 tỉnh thành, hỗ trợ tìm nhanh) */}
-                <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-5">
+                {/* Bộ 3 droplist chọn Tỉnh/Thành phố -> Quận/Huyện -> Phường/Xã */}
+                <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Tỉnh / Thành phố
+                    </label>
                     <SearchableSelect
-                      value={matchedProvince}
-                      onChange={handleSelectProvince}
-                      options={VIETNAM_PROVINCES}
-                      placeholder="-- Chọn Tỉnh / Thành phố --"
+                      value={selectedProvinceCode}
+                      onChange={handleProvinceChange}
+                      options={provinceOptions}
+                      placeholder="-- Chọn Tỉnh / TP --"
                       searchPlaceholder="Tìm tỉnh / thành phố..."
                       hideAllOption
-                      triggerClassName="bg-slate-50 border-slate-200 rounded-xl py-2 px-3 text-xs font-semibold"
+                      triggerClassName="bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs font-semibold"
                     />
                   </div>
-                  <div className="sm:col-span-7 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500">Chọn nhanh:</span>
-                    {["Đà Nẵng", "Hà Nội", "TP. Hồ Chí Minh", "Cần Thơ", "Hải Phòng", "Huế"].map((city) => (
-                      <button
-                        key={city}
-                        type="button"
-                        onClick={() => handleSelectProvince(city)}
-                        className={`text-[11px] px-2 py-0.5 rounded-lg border font-medium transition-all cursor-pointer ${
-                          address.toLowerCase().includes(city.toLowerCase())
-                            ? "bg-blue-600 text-white border-blue-600 shadow-xs"
-                            : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
-                        }`}
-                      >
-                        {city}
-                      </button>
-                    ))}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Quận / Huyện
+                    </label>
+                    <SearchableSelect
+                      value={selectedDistrictCode}
+                      onChange={handleDistrictChange}
+                      options={districtOptions}
+                      placeholder="-- Chọn Quận / Huyện --"
+                      searchPlaceholder="Tìm quận / huyện..."
+                      hideAllOption
+                      disabled={!selectedProvinceCode}
+                      triggerClassName="bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs font-semibold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Phường / Xã
+                    </label>
+                    <SearchableSelect
+                      value={selectedWardCode}
+                      onChange={handleWardChange}
+                      options={wardOptions}
+                      placeholder="-- Chọn Phường / Xã --"
+                      searchPlaceholder="Tìm phường / xã..."
+                      hideAllOption
+                      disabled={!selectedDistrictCode}
+                      triggerClassName="bg-slate-50 border border-slate-200 rounded-xl py-2 px-3 text-xs font-semibold"
+                    />
                   </div>
                 </div>
 
+                {/* Ô nhập số nhà, tên đường cụ thể */}
+                <div className="mb-2">
+                  <input
+                    type="text"
+                    value={streetDetail}
+                    onChange={(e) => handleStreetDetailChange(e.target.value)}
+                    placeholder="Số nhà, tên đường / thôn / tổ (VD: 123 Lê Lợi)..."
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-medium"
+                  />
+                </div>
+
+                {/* Địa chỉ đầy đủ hoàn chỉnh sẽ lưu và tự động điền khi thanh toán */}
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                   <textarea
                     rows={2}
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
-                    placeholder="Số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành phố..."
+                    placeholder="Địa chỉ nhận hàng đầy đủ (Số nhà, Phường/Xã, Quận/Huyện, Tỉnh/Thành phố)..."
                     className="w-full pl-10 pr-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs font-medium"
                   />
                 </div>

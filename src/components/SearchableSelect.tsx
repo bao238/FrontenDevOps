@@ -17,6 +17,7 @@ interface SearchableSelectProps {
   triggerClassName?: string;
   hideAllOption?: boolean;
   allowCustom?: boolean;
+  disabled?: boolean;
 }
 
 /**
@@ -35,6 +36,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   triggerClassName = "",
   hideAllOption = false,
   allowCustom = false,
+  disabled = false,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -126,11 +128,18 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       {/* Nút bấm hiển thị Thanh Xổ Xuống Trigger */}
       <button
         type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setIsOpen((prev) => !prev);
+        }}
         className={
           triggerClassName
-            ? `w-full flex items-center justify-between text-left focus:outline-none focus:ring-1.5 focus:ring-blue-500 transition-all cursor-pointer ${triggerClassName}`
-            : "w-full bg-slate-50 hover:bg-slate-100/80 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl px-3 py-2 flex items-center justify-between text-left focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer shadow-2xs"
+            ? `w-full flex items-center justify-between text-left focus:outline-none focus:ring-1.5 focus:ring-blue-500 transition-all ${
+                disabled ? "opacity-50 cursor-not-allowed bg-slate-100" : "cursor-pointer"
+              } ${triggerClassName}`
+            : `w-full bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold rounded-xl px-3 py-2 flex items-center justify-between text-left focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all shadow-2xs ${
+                disabled ? "opacity-50 cursor-not-allowed bg-slate-100" : "hover:bg-slate-100/80 cursor-pointer"
+              }`
         }
         aria-haspopup="listbox"
         aria-expanded={isOpen}
